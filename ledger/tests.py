@@ -128,7 +128,7 @@ class LedgerTest(TestCase):
         saved = self.client.post(url, payload, follow=True)
         for row, share, unit in zip(saved.context["rows"], shares, units):
             self.assertEqual(row["bills"], money(share))
-            self.assertEqual(row["closing"], balance(unit.opening + 5000000 + share))
+            self.assertEqual(row["closing"], balance(unit.opening + 5000000))
         next_rows = self.client.get("/"+ABAN).context["rows"]
         self.assertEqual([r["opening"] for r in next_rows], [r["closing"] for r in saved.context["rows"]])
         self.assertContains(self.client.post(url, payload), "قبلاً ثبت شده")
@@ -185,3 +185,148 @@ class LedgerTest(TestCase):
         self.assertEqual(UtilityBill.objects.count(),1)
         bill.refresh_from_db()
         self.assertEqual((bill.utility,bill.amount,bill.source),("water",10000,"workbook"))
+
+    def test_bill_void_removes_shares_and_preserves_history(self):
+        from .models import BillShare, UtilityBill
+        for number in range(1, 4):
+            Unit.objects.create(number=number)
+        bill = UtilityBill.objects.create(
+            utility="gas", start=jdatetime.date(1405, 7, 1).togregorian(),
+            end=jdatetime.date(1405, 7, 11).togregorian(), amount=10000, source="manual",
+        )
+        for unit in Unit.objects.all():
+            BillShare.objects.create(bill=bill, unit=unit, amount=unit.number * 1000)
+        url = reverse("bill_void", args=[bill.pk])
+        self.assertContains(self.client.get("/"+MEHR), url)
+        self.assertContains(self.client.get(url), "تأیید ابطال قبض")
+        self.assertContains(self.client.post(url, {"reason":"قبض اشتباه"}), "دکمهٔ تأیید")
+        self.assertEqual(self.client.post(url, {"action":"confirm","reason":" "}).status_code,200)
+        self.assertEqual([r["bills"] for r in self.client.get("/"+MEHR).context["rows"]],
+                         ["۱۰۰","۲۰۰","۳۰۰","۴۰۰"])
+        confirmation = self.client.post(url, {"action":"confirm","reason":"قبض اشتباه"}, follow=True)
+        self.assertContains(confirmation, "باطل‌شده")
+        self.assertContains(confirmation, "قبض اشتباه")
+        self.assertEqual([r["bills"] for r in confirmation.context["rows"]], ["۰"]*4)
+        later = self.client.get("/"+ABAN).context["rows"]
+        self.assertEqual([r["opening"] for r in later], [r["closing"] for r in confirmation.context["rows"]])
+        self.client.post(url, {"action":"confirm","reason":"دلیل دیگر"})
+        bill.refresh_from_db()
+        self.assertEqual(bill.void_reason,"قبض اشتباه")
+        self.assertIsNotNone(bill.voided_at)
+        self.assertEqual(bill.shares.count(),4)
+        self.assertEqual(self.client.get(reverse("bill_edit", args=[bill.pk])).status_code,404)
+        replacement = {"utility":"gas","start":"1405/07/01","end":"1405/07/11","amount":"2000"}
+        add_url = reverse("bill_add")+MEHR
+        preview = self.client.post(add_url,replacement)
+        self.assertEqual(self.client.post(add_url,{**replacement,"action":"confirm",
+                         "preview_token":preview.context["preview_token"]}).status_code,302)
+        self.assertEqual(UtilityBill.objects.count(),2)
+
+    def test_advance_settlement_carries_credit_and_posts_late_correction(self):
+        from .models import BillShare, Settlement, SettlementCorrection, UtilityBill
+
+        self.unit.opening = 0
+        self.unit.save(update_fields=["opening"])
+        self.client.post(reverse("charge")+MEHR, {"amount":"2000000"})
+        self.add_deposit(unit=self.unit.pk, amount="20000000")
+        bill = UtilityBill.objects.create(
+            utility="gas", start=jdatetime.date(1405, 7, 1).togregorian(),
+            end=jdatetime.date(1405, 7, 11).togregorian(), amount=17000000, source="manual",
+        )
+        BillShare.objects.create(bill=bill, unit=self.unit, amount=bill.amount)
+        before = self.client.get("/"+MEHR).context["rows"][0]
+        self.assertEqual(before["closing"], "۰ تومان · تسویه")
+        self.assertEqual(before["bills"], "۱٬۷۰۰٬۰۰۰")
+
+        url = reverse("settle_month")+MEHR
+        preview = self.client.get(url)
+        self.assertContains(preview, "−۳۰۰٬۰۰۰")
+        self.assertFalse(Settlement.objects.exists())
+        payload = {"action":"confirm", "preview_token":preview.context["preview_token"]}
+        self.client.post(url, payload)
+        self.client.post(url, payload)
+        line = Settlement.objects.get().lines.get()
+        self.assertEqual((line.advance, line.actual, line.adjustment), (20000000, 17000000, -3000000))
+        result = self.client.get("/"+MEHR).context["rows"][0]
+        self.assertEqual(result["closing"], "۳۰۰٬۰۰۰ تومان بستانکار")
+        self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["opening"], result["closing"])
+        statement_url = reverse("summary", args=[self.unit.pk])+MEHR
+        self.assertIn("تعدیل تسویه: −۳۰۰٬۰۰۰ تومان", self.client.get(statement_url).json()["text"])
+
+        with patch("ledger.settlements.current_month", return_value=jdatetime.date(1405, 8, 1).togregorian()):
+            self.client.post(reverse("bill_void", args=[bill.pk]), {"action":"confirm","reason":"تکراری"})
+        correction = SettlementCorrection.objects.get()
+        self.assertEqual((correction.line_id, correction.amount), (line.pk, -17000000))
+        self.assertEqual(self.client.get("/"+MEHR).context["rows"][0]["closing"], result["closing"])
+        self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["closing"],
+                         "۲٬۰۰۰٬۰۰۰ تومان بستانکار")
+
+    def test_payments_stay_with_the_selected_person(self):
+        from .models import AccountPerson
+
+        def add_person(name, role, start, end=""):
+            url = reverse("person_add", args=[self.unit.pk])+MEHR
+            response = self.client.post(url, {"name":name, "role":role, "start":start, "end":end})
+            self.assertEqual(response.status_code,302)
+            return self.unit.people.get(name=name)
+
+        owner = add_person("مالک نمونه", AccountPerson.Role.OWNER, "1405/07/01")
+        previous = add_person("ساکن قبلی", AccountPerson.Role.RESIDENT, "1405/07/01", "1405/07/15")
+        resident = add_person("ساکن جدید", AccountPerson.Role.RESIDENT, "1405/07/15")
+        self.client.post(reverse("allocate_opening", args=[self.unit.pk])+MEHR,
+                         {str(owner.pk):100, "reason":"مانده متعلق به مالک"})
+        self.client.post(reverse("allocate_accounts", args=[self.unit.pk])+MEHR,
+                         {str(owner.pk):40, str(previous.pk):60, "reason":"تقسیم شارژ"})
+        day = jdatetime.date(1405, 7, 28).togregorian()
+        with patch("ledger.views.timezone.localdate", return_value=day):
+            paid = self.add_deposit(unit=self.unit.pk, amount="3000000")
+            self.assertEqual(paid.person_id,resident.pk)
+            self.add_deposit(unit=self.unit.pk, person=owner.pk, amount="500000")
+            response = self.client.get(reverse("unit_accounts", args=[self.unit.pk])+MEHR)
+            rows = {r["person"].pk:r for r in response.context["rows"]}
+            self.assertEqual(rows[owner.pk]["closing"], "۳۵۰٬۰۰۰ تومان بدهکار")
+            self.assertEqual(rows[previous.pk]["closing"], "۳۰۰٬۰۰۰ تومان بدهکار")
+            self.assertEqual(rows[resident.pk]["closing"], "۳۰۰٬۰۰۰ تومان بستانکار")
+            self.assertEqual(rows[previous.pk]["paid"], "۰")
+            self.assertContains(response,"ساکن فعلی")
+        other = Unit.objects.create(number=5)
+        invalid = self.client.post(reverse("deposit_add")+MEHR, {"key":str(uuid4()), "bank_date":"1405/07/28",
+                                    "amount":"1000", "unit":other.pk, "person":owner.pk})
+        self.assertContains(invalid,"شخص انتخاب‌شده باید متعلق به همین واحد باشد")
+        later = self.client.get(reverse("unit_accounts", args=[self.unit.pk])+ABAN)
+        self.assertEqual({r["person"].pk:r["opening"] for r in later.context["rows"]},
+                         {key:row["closing"] for key,row in rows.items()})
+
+    def test_move_out_proration_is_reviewed_and_saved_per_person(self):
+        from .models import AccountAllocation, AccountPerson
+
+        def create(name, role, start, end=None):
+            return AccountPerson.objects.create(
+                unit=self.unit, name=name, role=role, start=jdatetime.date(1405, 7, start).togregorian(),
+                end=jdatetime.date(1405, 7, end).togregorian() if end else None,
+            )
+
+        owner = create("مالک نمونه", "owner", 1)
+        previous = create("ساکن قبلی", "resident", 1, 11)
+        new = create("ساکن جدید", "resident", 16)
+        self.client.post(reverse("charge")+MEHR, {"amount":"900000"})
+        url = reverse("prorate_accounts", args=[self.unit.pk])+MEHR
+        suggestion = self.client.get(url)
+        self.assertEqual([(r["days"], r["amount"]) for r in suggestion.context["rows"]],
+                         [("۵","+۱۵۰٬۰۰۰"),("۱۰","+۳۰۰٬۰۰۰"),("۱۵","+۴۵۰٬۰۰۰")])
+        data = {str(owner.pk):4, str(previous.pk):11, str(new.pk):15, "reason":"توافق زمان تحویل"}
+        self.assertContains(self.client.post(url, {**data, str(owner.pk):5}), "جمع روزهای سهم")
+        preview = self.client.post(url, data)
+        self.assertEqual([r["amount"] for r in preview.context["rows"]],
+                         ["+۱۲۰٬۰۰۰","+۳۳۰٬۰۰۰","+۴۵۰٬۰۰۰"])
+        self.assertFalse(AccountAllocation.objects.exists())
+        confirmation = {**data, "action":"confirm", "preview_token":preview.context["preview_token"]}
+        self.assertContains(self.client.post(url, {**confirmation, str(owner.pk):3}), "دوباره بررسی کنید")
+        self.assertFalse(AccountAllocation.objects.exists())
+        result = self.client.post(url, confirmation, follow=True)
+        people = {r["person"].pk:r["due"] for r in result.context["rows"] if r["person"]}
+        self.assertEqual(people, {owner.pk:"۱۲۰٬۰۰۰ تومان بدهکار", previous.pk:"۳۳۰٬۰۰۰ تومان بدهکار",
+                                  new.pk:"۴۵۰٬۰۰۰ تومان بدهکار"})
+        self.assertEqual(list(AccountAllocation.objects.order_by("person_id").values_list("days", flat=True)),
+                         [4,11,15])
+        self.assertEqual(Change.objects.get(subject__startswith="account-allocation").reason, "توافق زمان تحویل")

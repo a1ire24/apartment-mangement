@@ -1,0 +1,24 @@
+{% extends 'ledger/base.html' %}
+{% block title %}تسویهٔ ماه | حساب ساختمان{% endblock %}
+{% block content %}
+<section class="sheet">
+  <a href="{{ back }}">بازگشت به گزارش</a>
+  <h1>تسویهٔ {{ month_title }}</h1>
+  <p>تعدیل، اختلاف سهم هزینهٔ واقعی با شارژ علی‌الحساب است. مبلغ منفی ماندهٔ بدهی را کاهش می‌دهد.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if rows %}
+  <table>
+    <thead><tr><th>واحد</th><th>شارژ (تومان)</th><th>هزینهٔ واقعی (تومان)</th><th>تعدیل (تومان)</th></tr></thead>
+    <tbody>{% for row in rows %}
+      <tr><th scope="row">{{ row.unit }}</th><td data-label="شارژ (تومان)">{{ row.advance }}</td>
+        <td data-label="هزینهٔ واقعی (تومان)">{{ row.actual }}</td><td data-label="تعدیل (تومان)">{{ row.adjustment }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post" class="fields">
+    {% csrf_token %}
+    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+    <button name="action" value="confirm">تأیید و تسویهٔ ماه</button>
+  </form>
+  {% else %}<p>برای تسویه ابتدا واحدهای ساختمان را تعریف کنید.</p>{% endif %}
+</section>
+{% endblock %}

@@ -26,6 +26,7 @@ class Deposit(models.Model):
     amount = models.PositiveBigIntegerField()
     reference = models.CharField(max_length=100, blank=True)
     unit = models.ForeignKey(Unit, null=True, on_delete=models.PROTECT)
+    person = models.ForeignKey("AccountPerson", null=True, blank=True, on_delete=models.PROTECT)
     confirmed = models.DateTimeField(null=True)
     void = models.BooleanField(default=False)
     version = models.PositiveIntegerField(default=1)
@@ -53,9 +54,12 @@ class UtilityBill(models.Model):
     end = models.DateField(db_index=True)
     amount = models.PositiveBigIntegerField()
     source = models.CharField(max_length=240)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["utility", "start", "end"], name="unique_bill_period")]
+        constraints = [models.UniqueConstraint(fields=["utility", "start", "end"], condition=models.Q(voided_at__isnull=True),
+                                               name="unique_active_bill_period")]
 
 
 class BillShare(models.Model):
@@ -75,3 +79,58 @@ class Residence(models.Model):
 
     class Meta:
         ordering = ["unit__number", "start"]
+
+
+class Settlement(models.Model):
+    month = models.DateField(unique=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+
+class SettlementLine(models.Model):
+    settlement = models.ForeignKey(Settlement, on_delete=models.PROTECT, related_name="lines")
+    unit = models.ForeignKey(Unit, on_delete=models.PROTECT)
+    advance = models.PositiveBigIntegerField()
+    actual = models.PositiveBigIntegerField()
+    adjustment = models.BigIntegerField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["settlement", "unit"], name="unique_settlement_unit")]
+
+
+class SettlementCorrection(models.Model):
+    line = models.ForeignKey(SettlementLine, on_delete=models.PROTECT, related_name="corrections")
+    month = models.DateField(db_index=True)
+    amount = models.BigIntegerField()
+    reason = models.CharField(max_length=180)
+    created = models.DateTimeField(auto_now_add=True)
+
+
+class AccountPerson(models.Model):
+    class Role(models.TextChoices):
+        OWNER = "owner", "مالک"
+        RESIDENT = "resident", "ساکن"
+
+    unit = models.ForeignKey(Unit, on_delete=models.PROTECT, related_name="people")
+    name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=30, blank=True)
+    role = models.CharField(max_length=8, choices=Role.choices)
+    start = models.DateField()
+    end = models.DateField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.unit} · {self.name} ({self.get_role_display()})"
+
+
+class AccountAllocation(models.Model):
+    person = models.ForeignKey(AccountPerson, on_delete=models.PROTECT, related_name="allocations")
+    # Null identifies the initial balance, rather than a monthly obligation.
+    month = models.DateField(null=True, blank=True)
+    percent = models.PositiveSmallIntegerField()
+    days = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["person", "month"], name="unique_account_month_allocation"),
+            models.UniqueConstraint(fields=["person"], condition=models.Q(month__isnull=True),
+                                    name="unique_account_opening_allocation"),
+        ]

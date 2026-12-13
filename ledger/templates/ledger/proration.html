@@ -1,0 +1,26 @@
+{% extends 'ledger/base.html' %}
+{% block title %}تقسیم روزشمار {{ unit }}{% endblock %}
+{% block content %}
+<section class="sheet">
+  <a href="{{ back }}">بازگشت به حساب اشخاص</a>
+  <h1>تقسیم روزشمار {{ unit }} · {{ month_title }}</h1>
+  <p>مبلغ قابل تقسیم {{ amount }} تومان برای {{ days }} روز</p>
+  <p>پیشنهاد بر اساس تاریخ اشخاص است. روز پایان در سهم شخص حساب نمی‌شود. در روزهای بدون ساکن، سهم به مالک همان روز می‌رسد و در نبود مالک بدون انتساب می‌ماند.</p>
+  <table>
+    <thead><tr><th>حساب</th><th>روزهای پیشنهادی</th><th>روزهای سهم</th><th>مبلغ سهم (تومان)</th></tr></thead>
+    <tbody>{% for row in rows %}
+      <tr><th scope="row">{{ row.name }}</th><td data-label="روزهای پیشنهادی">{{ row.suggested }}</td>
+        <td data-label="روزهای سهم">{{ row.days }}</td><td data-label="مبلغ سهم (تومان)">{{ row.amount }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button name="action" value="preview">محاسبه و پیش‌نمایش سهم‌ها</button>
+    {% if preview_token %}
+      <input type="hidden" name="preview_token" value="{{ preview_token }}">
+      <button name="action" value="confirm">تأیید و ثبت تقسیم روزشمار</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

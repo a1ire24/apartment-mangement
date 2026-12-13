@@ -1,0 +1,30 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}حساب اشخاص {{ unit }}{% endblock %}
+{% block content %}
+<a href="{{ back }}">بازگشت به گزارش</a>
+<h1>حساب اشخاص {{ unit }} · {{ month_title }}</h1>
+<section class="sheet">
+  <div class="section-title"><h2>گردش و ماندهٔ هر حساب</h2></div>
+  {% if rows %}<table>
+    <thead><tr><th>حساب</th><th>ماندهٔ اول ماه</th><th>مطالبه یا تعدیل ماه</th><th>واریزی (تومان)</th><th>ماندهٔ پایان ماه</th></tr></thead>
+    <tbody>{% for row in rows %}
+      <tr><th scope="row">{% if row.person %}{{ row.person.name }} · {% endif %}{{ row.label }}</th>
+        <td data-label="ماندهٔ اول ماه">{{ row.opening }}</td><td data-label="مطالبه یا تعدیل ماه">{{ row.due }}</td>
+        <td data-label="واریزی (تومان)">{{ row.paid }}</td><td data-label="ماندهٔ پایان ماه">{{ row.closing }}</td></tr>
+    {% endfor %}</tbody>
+  </table>{% else %}<p>دورهٔ انتخاب‌شده گردش حساب ندارد.</p>{% endif %}
+  {% if people %}<div class="section-title">
+    <a href="{% url 'prorate_accounts' unit.pk %}?month={{ month }}">پیشنهاد تقسیم روزشمار</a>
+    <a href="{% url 'allocate_accounts' unit.pk %}?month={{ month }}">تعیین سهم اشخاص از هزینهٔ ماه</a>
+    <a href="{% url 'allocate_opening' unit.pk %}?month={{ month }}">انتساب ماندهٔ اولیه</a>
+  </div>{% endif %}
+</section>
+<section class="sheet">
+  <div class="section-title"><h2>مالک و ساکنان</h2><a href="{% url 'person_add' unit.pk %}?month={{ month }}">افزودن شخص</a></div>
+  {% for person in people %}<article><div><strong>{{ person.name }} · {{ person.get_role_display }}</strong>
+    <p>{{ person.start|solar }}{% if person.end %} تا {{ person.end|solar }}{% else %} · بدون تاریخ پایان{% endif %}</p>
+    {% if person.phone %}<p>{{ person.phone }}</p>{% endif %}</div>
+    <a href="{% url 'person_edit' unit.pk person.pk %}?month={{ month }}">اصلاح مشخصات</a>
+  </article>{% empty %}<p>برای تفکیک مانده‌ها، مالک و ساکنان واحد را اضافه کنید.</p>{% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}ابطال قبض | حساب ساختمان{% endblock %}
+{% block content %}
+<section class="sheet narrow">
+  <a href="{{ back }}">بازگشت به گزارش</a>
+  <h1>ابطال قبض {{ bill.get_utility_display }}</h1>
+  <p>{{ bill.start|solar }} تا {{ bill.end|solar }} · {{ bill.amount|tomans }} تومان</p>
+  <p>با تأیید ابطال، سهم این قبض از ماندهٔ واحدها کم می‌شود و قبض با دلیل ابطال در سوابق می‌ماند.</p>
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button class="danger" name="action" value="confirm">تأیید ابطال قبض</button>
+  </form>
+</section>
+{% endblock %}

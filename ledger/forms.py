@@ -2,7 +2,7 @@ import uuid
 from django import forms
 from .allocation import allocate_bill
 from .dates import PersianDate
-from .models import Unit, UtilityBill
+from .models import Unit, UtilityBill, AccountPerson
 
 
 class Tomans(forms.DecimalField):
@@ -58,6 +58,17 @@ class DepositFields(forms.Form):
     reference = forms.CharField(label="شمارهٔ پیگیری (اختیاری)", required=False, max_length=100)
     unit = forms.ModelChoiceField(label="واحد پس از تطبیق رسید", queryset=Unit.objects.order_by("number"),
                                   required=False, empty_label="در انتظار شناسایی")
+
+    person = forms.ModelChoiceField(label="حساب شخص", required=False,
+                                    queryset=AccountPerson.objects.select_related("unit").order_by("unit__number", "name"),
+                                    empty_label="پیش‌فرض")
+
+    def clean(self):
+        data = super().clean()
+        person = data.get("person")
+        if person and person.unit != data.get("unit"):
+            self.add_error("person", "شخص انتخاب‌شده باید متعلق به همین واحد باشد.")
+        return data
 
     def clean_amount(self):
         raw = self.cleaned_data["amount"].replace("٬","").replace(",","")
@@ -119,3 +130,39 @@ class ResidenceForm(forms.Form):
     people = forms.IntegerField(label="تعداد نفرات", min_value=1, max_value=9999)
     start = PersianDate(label="شروع سکونت")
     end = PersianDate(label="پایان سکونت (برای سکونت جاری خالی بگذارید)", required=False)
+
+
+class AccountPersonForm(forms.Form):
+    name = forms.CharField(label="نام", max_length=120)
+    phone = forms.CharField(label="شمارهٔ تماس (اختیاری)", max_length=30, required=False)
+    role = forms.ChoiceField(label="نقش", choices=AccountPerson.Role.choices)
+    start = PersianDate(label="تاریخ شروع")
+    end = PersianDate(label="تاریخ پایان (اختیاری)", required=False)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("start") and data.get("end") and data["end"] <= data["start"]:
+            self.add_error("end", "تاریخ پایان باید بعد از تاریخ شروع باشد.")
+        return data
+
+
+class AllocationForm(forms.Form):
+    reason = forms.CharField(label="دلیل انتساب یا اصلاح آن", max_length=500)
+
+    def __init__(self, *args, people, total=100, daily=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.people = people
+        self.total = total
+        self.daily = daily
+        for person in people:
+            self.fields[str(person.pk)] = forms.IntegerField(
+                label=f"{'روزهای سهم' if daily else 'درصد سهم'} {person}", min_value=0, max_value=total, required=False,
+            )
+        self.field_order = [str(person.pk) for person in people] + ["reason"]
+
+    def clean(self):
+        data = super().clean()
+        if sum(data.get(str(p.pk)) or 0 for p in self.people) > self.total:
+            raise forms.ValidationError("جمع روزهای سهم نمی‌تواند از تعداد روزهای ماه بیشتر باشد." if self.daily
+                                        else "جمع درصدها نمی‌تواند از ۱۰۰ بیشتر باشد.")
+        return data
