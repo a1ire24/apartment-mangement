@@ -25,6 +25,7 @@ urlpatterns = [
     path("cash/", views.cash_dashboard, name="cash_dashboard"),
     path("cash/opening/", views.cash_opening, name="cash_opening"),
     path("bills/<int:pk>/payments/", views.bill_payments, name="bill_payments"),
+    path("cash/reimburse/<int:pk>/", views.reimburse_bill, name="reimburse_bill"),
     path("charge/", views.charge_form, name="charge"),
     path("deposits/add/", views.deposit_form, name="deposit_add"),
     path("deposits/<int:pk>/", views.deposit_form, name="deposit_edit"),

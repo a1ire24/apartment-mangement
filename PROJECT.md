@@ -44,7 +44,7 @@ Recording and allocating an expense is independent of paying it. Track the date 
 
 Version one has a single building cash account. Receipts from units increase it and payments from it reduce it. Its opening balance and movements are separate from owners' and residents' balances. A bill paid personally by the manager or an owner creates a payable to that person. Allocate the expense once. Reimbursements reduce the payable and cash balance without creating another expense or charge to units.
 
-**Current application.** Bills have a service period and their shares are booked by the period end date. The cash ledger uses confirmed unit receipts on their bank dates and records full or partial bill payments on their payment dates. Bill payment history shows amounts paid and the unpaid balance. Voiding a bill preserves disbursements already made. A separate bill-recording timestamp, personal advances, and reimbursements are pending.
+**Current application.** Bills have a service period and their shares are booked by the period end date. The cash ledger uses confirmed unit receipts on their bank dates and records full or partial bill payments on their payment dates. Bill payment history shows amounts paid and the unpaid balance. Voiding a bill preserves disbursements already made. Personal bill payments can be attributed to the manager or a named owner. They reduce the bill amount due and create a payable without a cash outflow. Full or partial cash reimbursements reduce the payable and appear in the cash ledger on their payment date. A separate bill-recording timestamp is pending.
 
 ## Receipts and reconciliation
 
@@ -71,7 +71,7 @@ For a selectable date range, provide the following:
 
 Show the source and calculation of each share. Provide print-ready statements, PDF statements, and tabular export for Excel.
 
-**Current application.** The manager can choose a month, inspect per-unit totals and separate person balances, expand the utility bill history, and open the pending-deposit list from its count and total. Unit reports include opening balance, advance charge, bill share, settlement or correction where applicable, confirmed receipts, and closing balance. Copyable statements identify the unit, report month and preparation date, and include the person breakdown when accounts are configured. The separate cash report shows the opening and closing balances, receipts, bill payments, and a running balance for the selected month. Selectable date ranges, dedicated debtor and creditor lists, a consolidated payable report, printable statement layouts, PDF statements, and Excel export are pending.
+**Current application.** The manager can choose a month, inspect per-unit totals and separate person balances, expand the utility bill history, and open the pending-deposit list from its count and total. Unit reports include opening balance, advance charge, bill share, settlement or correction where applicable, confirmed receipts, and closing balance. Copyable statements identify the unit, report month and preparation date, and include the person breakdown when accounts are configured. The separate cash report shows the opening and closing balances, receipts, bill payments, and a running balance for the selected month. Selectable date ranges, dedicated debtor and creditor lists, a consolidated report for supplier payables, printable statement layouts, PDF statements, and Excel export are pending.
 
 ## Access, technology, and operations
 

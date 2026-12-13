@@ -1,13 +1,19 @@
 from django.db.models import BigIntegerField, F, Sum
 from django.db.models.functions import Greatest
 from .dates import following_month
-from .models import BillPayment, Deposit, UtilityBill
+from .models import BillPayment, BillReimbursement, Deposit, UtilityBill
 
 
 def bills_with_payments():
     return UtilityBill.objects.annotate(
         paid_total=Sum("payments__amount", default=0, output_field=BigIntegerField()),
     ).annotate(outstanding=Greatest(F("amount") - F("paid_total"), 0))
+
+
+def personal_payments():
+    return BillPayment.objects.filter(source__in=[BillPayment.Source.MANAGER, BillPayment.Source.OWNER]).annotate(
+        repaid=Sum("reimbursements__amount", default=0, output_field=BigIntegerField()),
+    ).annotate(to_repay=F("amount") - F("repaid")).select_related("bill", "owner")
 
 
 def total(rows):
@@ -20,9 +26,10 @@ def cash_report(building, month):
         confirmed__isnull=False, void=False, unit__isnull=False,
         bank_date__gte=building.start, bank_date__lt=end,
     )
-    payments = BillPayment.objects.filter(paid_on__gte=building.start, paid_on__lt=end)
+    payments = BillPayment.objects.filter(source=BillPayment.Source.CASH, paid_on__gte=building.start, paid_on__lt=end)
+    reimbursements = BillReimbursement.objects.filter(paid_on__gte=building.start, paid_on__lt=end)
     opening = (building.cash_opening or 0) + total(deposits.filter(bank_date__lt=month))
-    opening -= total(payments.filter(paid_on__lt=month))
+    opening -= total(payments.filter(paid_on__lt=month)) + total(reimbursements.filter(paid_on__lt=month))
 
     movements = [
         {"date": item.bank_date, "amount": item.amount, "unit": item.unit,
@@ -36,10 +43,16 @@ def cash_report(building, month):
         movements.append({"date": item.paid_on, "amount": -item.amount, "bill": item.bill,
                           "reference": item.reference})
 
+    reimbursed = 0
+    for item in reimbursements.filter(paid_on__gte=month).select_related("payment__bill", "payment__owner").order_by("pk"):
+        reimbursed += item.amount
+        movements.append({"date": item.paid_on, "amount": -item.amount, "bill": item.payment.bill,
+                          "reimbursement": item, "reference": item.reference})
+
     running = opening
     movements.sort(key=lambda row: row["date"])
     for row in movements:
         running += row["amount"]
         row["balance"] = running
     return {"opening": opening, "incoming": incoming, "outgoing": outgoing,
-            "closing": running, "movements": movements}
+            "reimbursed": reimbursed, "closing": running, "movements": movements}

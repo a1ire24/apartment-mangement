@@ -1,0 +1,25 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}بازپرداخت از صندوق{% endblock %}
+{% block content %}
+<section class="sheet narrow">
+  <a href="{{ back }}">بازگشت به صندوق</a>
+  <h1>بازپرداخت به {{ payment.payer }}</h1>
+  <p>قبض {{ payment.bill.get_utility_display }} · {{ payment.bill.start|solar }} تا {{ payment.bill.end|solar }}</p>
+  <p>پرداخت شخصی در {{ payment.paid_on|solar }} · {{ payment.amount|tomans }} تومان</p>
+  <p>ماندهٔ طلب {{ payment.to_repay|tomans }} تومان</p>
+  {% if payment.to_repay > 0 %}
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button>ثبت بازپرداخت از صندوق</button>
+  </form>
+  {% endif %}
+  <h2>سوابق بازپرداخت</h2>
+  {% for entry in entries %}
+  <article>
+    <div>{{ entry.paid_on|solar }}{% if entry.reference %}<p>پیگیری {{ entry.reference }}</p>{% endif %}</div>
+    <strong>{{ entry.amount|tomans }} تومان</strong>
+  </article>
+  {% empty %}<p>بازپرداختی ثبت نشده است.</p>{% endfor %}
+</section>
+{% endblock %}

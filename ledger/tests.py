@@ -373,3 +373,53 @@ class LedgerTest(TestCase):
         self.assertContains(self.client.get(pay), "ماندهٔ پرداخت‌نشده ۰ تومان")
         self.client.post(reverse("bill_void", args=[bill.pk]), {"action":"confirm","reason":"قبض باطل شد"})
         self.assertEqual(self.client.get(cash+ABAN).context["closing"], 7000000)
+
+    def test_personal_bill_payments_and_cash_reimbursements(self):
+        from .models import AccountPerson, BillPayment, BillReimbursement, BillShare, UtilityBill
+
+        cash = reverse("cash_dashboard")
+        self.client.post(reverse("cash_opening")+MEHR, {"amount":"1000000"})
+        owner = AccountPerson.objects.create(
+            unit=self.unit, name="مالک نمونه", role=AccountPerson.Role.OWNER,
+            start=jdatetime.date(1405, 7, 1).togregorian(),
+        )
+        bill = UtilityBill.objects.create(
+            utility="gas", start=jdatetime.date(1405, 7, 1).togregorian(),
+            end=jdatetime.date(1405, 7, 11).togregorian(), amount=6000000, source="manual",
+        )
+        BillShare.objects.create(bill=bill, unit=self.unit, amount=bill.amount)
+        original = self.client.get("/"+MEHR).context["rows"][0]["closing"]
+        pay = reverse("bill_payments", args=[bill.pk])+MEHR
+        owner_payment = {"key":str(uuid4()), "paid_on":"1405/07/28", "amount":"400000", "source":"owner"}
+        self.assertContains(self.client.post(pay, owner_payment), "مالک پرداخت‌کننده را انتخاب کنید")
+        self.assertRedirects(self.client.post(pay, {**owner_payment,"owner":owner.pk}), cash+MEHR)
+        manager_payment = {"key":str(uuid4()), "paid_on":"1405/07/29", "amount":"200000", "source":"manager"}
+        self.assertRedirects(self.client.post(pay, manager_payment), cash+MEHR)
+        self.assertContains(self.client.get(pay), "ماندهٔ پرداخت‌نشده ۰ تومان")
+        cash_before = self.client.get(cash+MEHR)
+        self.assertContains(cash_before,owner.name)
+        self.assertEqual((cash_before.context["closing"], cash_before.context["total_payables"]),
+                         (10000000, 6000000))
+
+        manager = BillPayment.objects.get(source="manager")
+        manager_url = reverse("reimburse_bill", args=[manager.pk])+MEHR
+        partial = {"key":str(uuid4()), "paid_on":"1405/07/30", "amount":"50000"}
+        self.assertContains(self.client.post(manager_url, {**partial,"paid_on":"1405/07/28"}), "روز پرداخت شخصی")
+        self.assertRedirects(self.client.post(manager_url, partial), cash+MEHR)
+        self.assertRedirects(self.client.post(manager_url, partial), cash+MEHR)
+        self.assertEqual(BillReimbursement.objects.count(),1)
+        self.assertContains(self.client.get(manager_url), "ماندهٔ طلب ۱۵۰٬۰۰۰ تومان")
+        owner_url = reverse("reimburse_bill", args=[BillPayment.objects.get(source="owner").pk])+ABAN
+        final = {"key":str(uuid4()), "paid_on":"1405/08/02", "amount":"400000"}
+        self.assertContains(self.client.post(owner_url, {**final,"amount":"400001"}), "از ماندهٔ طلب بیشتر است")
+        self.assertRedirects(self.client.post(owner_url, final), cash+ABAN)
+
+        result = self.client.get(cash+ABAN)
+        self.assertEqual((result.context["opening"], result.context["reimbursed"],
+                          result.context["closing"], result.context["total_payables"]),
+                         (9500000, 4000000, 5500000, 1500000))
+        self.assertContains(result,"بازپرداخت به مالک نمونه")
+        self.assertEqual(self.client.get("/"+MEHR).context["rows"][0]["closing"],original)
+        self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["opening"],original)
+        self.assertEqual(UtilityBill.objects.count(),1)
+        self.assertEqual(BillShare.objects.get().amount,6000000)

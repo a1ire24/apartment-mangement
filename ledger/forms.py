@@ -2,7 +2,7 @@ import uuid
 from django import forms
 from .allocation import allocate_bill
 from .dates import PersianDate
-from .models import Unit, UtilityBill, AccountPerson
+from .models import Unit, UtilityBill, AccountPerson, BillPayment
 
 
 class Tomans(forms.DecimalField):
@@ -172,7 +172,7 @@ class CashOpeningForm(forms.Form):
     amount = Tomans(label="موجودی اولیهٔ صندوق (تومان)")
 
 
-class BillPaymentForm(forms.Form):
+class BillReimbursementForm(forms.Form):
     key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
     paid_on = PersianDate(label="تاریخ پرداخت")
     amount = Tomans(label="مبلغ پرداخت (تومان)")
@@ -183,3 +183,23 @@ class BillPaymentForm(forms.Form):
         if amount <= 0:
             raise forms.ValidationError("مبلغ پرداخت باید بیشتر از صفر باشد.")
         return int(amount * 10)
+
+
+class BillPaymentForm(BillReimbursementForm):
+    source = forms.ChoiceField(label="منبع پرداخت", choices=BillPayment.Source.choices,
+                               initial=BillPayment.Source.CASH, required=False)
+    owner = forms.ModelChoiceField(label="مالک پرداخت‌کننده (برای پرداخت از جیب مالک)",
+                                   queryset=AccountPerson.objects.filter(role=AccountPerson.Role.OWNER)
+                                   .select_related("unit").order_by("unit__number", "name"), required=False)
+    field_order = ["source", "owner", "paid_on", "amount", "reference"]
+
+    def clean(self):
+        data = super().clean()
+        source = data.get("source") or BillPayment.Source.CASH
+        owner = data.get("owner")
+        if source == BillPayment.Source.OWNER and not owner:
+            self.add_error("owner", "مالک پرداخت‌کننده را انتخاب کنید.")
+        elif source != BillPayment.Source.OWNER and owner:
+            self.add_error("owner", "فقط برای پرداخت از جیب مالک، نام مالک را انتخاب کنید.")
+        data["source"] = source
+        return data

@@ -138,12 +138,42 @@ class AccountAllocation(models.Model):
 
 
 class BillPayment(models.Model):
+    class Source(models.TextChoices):
+        CASH = "cash", "صندوق ساختمان"
+        MANAGER = "manager", "از جیب مدیر"
+        OWNER = "owner", "از جیب مالک"
+
     key = models.UUIDField(default=uuid.uuid4, unique=True)
     bill = models.ForeignKey(UtilityBill, on_delete=models.PROTECT, related_name="payments")
+    source = models.CharField(max_length=8, choices=Source.choices, default=Source.CASH)
+    owner = models.ForeignKey(AccountPerson, null=True, blank=True, on_delete=models.PROTECT)
+    paid_on = models.DateField(db_index=True)
+    amount = models.PositiveBigIntegerField()
+    reference = models.CharField(max_length=100, blank=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def payer(self):
+        return self.owner.name if self.owner_id else "مدیر ساختمان"
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="bill_payment_positive"),
+            models.CheckConstraint(
+                condition=models.Q(source="owner", owner__isnull=False)
+                | models.Q(source__in=["cash", "manager"], owner__isnull=True),
+                name="bill_payment_source_owner",
+            ),
+        ]
+
+
+class BillReimbursement(models.Model):
+    key = models.UUIDField(default=uuid.uuid4, unique=True)
+    payment = models.ForeignKey(BillPayment, on_delete=models.PROTECT, related_name="reimbursements")
     paid_on = models.DateField(db_index=True)
     amount = models.PositiveBigIntegerField()
     reference = models.CharField(max_length=100, blank=True)
     recorded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name="bill_payment_positive")]
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name="bill_reimbursement_positive")]

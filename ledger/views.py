@@ -10,10 +10,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from .access import manager_only
 from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
-from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm
-from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment
+from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm
+from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement
 from .allocation import allocate_bill
-from .cash import bills_with_payments, cash_report
+from .cash import bills_with_payments, cash_report, personal_payments
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
 from .settlements import actual_costs, record_bill_corrections
@@ -509,9 +509,11 @@ def cash_url(month):
 def cash_dashboard(request):
     building = get_object_or_404(Building, pk=1)
     month = selected_month(request, building)
+    payables = list(personal_payments().filter(to_repay__gt=0).order_by("paid_on", "pk"))
     return render(request, "ledger/cash.html", {
         **cash_report(building, month), "month": date_input(month, True),
         "month_title": date_label(month, True), "back": home(month), "building": building,
+        "payables": payables, "total_payables": sum(item.to_repay for item in payables),
     })
 
 
@@ -564,6 +566,36 @@ def bill_payments(request, pk):
             BillPayment.objects.create(bill=bill, **data)
             return redirect(cash_url(data["paid_on"]))
     return render(request, "ledger/bill_payments.html", {
-        "bill": bill, "payments": bill.payments.order_by("paid_on", "pk"),
-        "form": form, "can_pay": can_pay, "back": home(month) + "#bill-history",
+        "bill": bill, "payments": bill.payments.select_related("owner").order_by("paid_on", "pk"),
+        "month": date_input(month, True), "form": form, "can_pay": can_pay, "back": home(month) + "#bill-history",
+    })
+
+
+@manager_only
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def reimburse_bill(request, pk):
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
+    payment = get_object_or_404(personal_payments(), pk=pk)
+    form = BillReimbursementForm(request.POST if request.method == "POST" else None, initial={
+        "paid_on": date_input(timezone.localdate()), "amount": Decimal(payment.to_repay) / 10,
+    })
+    if request.method == "POST" and form.is_valid():
+        data = form.cleaned_data
+        existing = BillReimbursement.objects.filter(key=data["key"]).first()
+        if existing and existing.payment_id == payment.pk:
+            return redirect(cash_url(existing.paid_on))
+        if existing:
+            form.add_error(None, "این فرم قبلاً استفاده شده است. صفحه را تازه‌سازی کنید.")
+        elif data["paid_on"] < payment.paid_on:
+            form.add_error("paid_on", "تاریخ بازپرداخت باید در روز پرداخت شخصی یا پس از آن باشد.")
+        elif data["amount"] > payment.to_repay:
+            form.add_error("amount", "مبلغ بازپرداخت از ماندهٔ طلب بیشتر است.")
+        else:
+            BillReimbursement.objects.create(payment=payment, **data)
+            return redirect(cash_url(data["paid_on"]))
+    return render(request, "ledger/bill_reimbursement.html", {
+        "payment": payment, "entries": payment.reimbursements.order_by("paid_on", "pk"),
+        "form": form, "back": cash_url(month),
     })

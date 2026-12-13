@@ -6,19 +6,25 @@
   <h1>پرداخت قبض {{ bill.get_utility_display }}</h1>
   <p>{{ bill.start|solar }} تا {{ bill.end|solar }} · مبلغ قبض {{ bill.amount|tomans }} تومان</p>
   <p>مجموع پرداخت‌شده {{ bill.paid_total|tomans }} تومان</p>
-  {% if bill.voided_at %}<p>قبض باطل‌شده است. پرداخت‌های قبلی در گردش صندوق ثبت هستند.</p>
+  {% if bill.voided_at %}<p>قبض باطل‌شده است. سوابق پرداخت و بازپرداخت آن در دسترس‌اند.</p>
   {% else %}<p>ماندهٔ پرداخت‌نشده {{ bill.outstanding|tomans }} تومان</p>{% endif %}
   {% if can_pay %}
   <form method="post" class="fields">
     {% csrf_token %}
     {{ form.as_div }}
-    <button>ثبت پرداخت از صندوق</button>
+    <button>ثبت پرداخت قبض</button>
   </form>
   {% endif %}
   <h2>سوابق پرداخت</h2>
   {% for payment in payments %}
-    <article><div>{{ payment.paid_on|solar }}{% if payment.reference %}<p>پیگیری {{ payment.reference }}</p>{% endif %}</div>
-    <strong>{{ payment.amount|tomans }} تومان</strong></article>
+    <article>
+      <div>
+        <p>{{ payment.paid_on|solar }} · {{ payment.get_source_display }}{% if payment.owner %} · {{ payment.owner.name }}{% endif %}</p>
+        {% if payment.reference %}<p>پیگیری {{ payment.reference }}</p>{% endif %}
+        {% if payment.source != "cash" %}<a href="{% url 'reimburse_bill' payment.pk %}?month={{ month }}">بازپرداخت و سوابق طلب</a>{% endif %}
+      </div>
+      <strong>{{ payment.amount|tomans }} تومان</strong>
+    </article>
   {% empty %}<p>پرداختی برای این قبض ثبت نشده است.</p>{% endfor %}
 </section>
 {% endblock %}

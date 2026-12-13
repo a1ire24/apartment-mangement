@@ -10,7 +10,8 @@
 <div class="metrics">
   <div class="metric"><span>ماندهٔ اول ماه</span><strong>{{ opening|signed_amount }} تومان</strong></div>
   <div class="metric"><span>واریزی تأییدشدهٔ واحدها</span><strong>{{ incoming|tomans }} تومان</strong></div>
-  <div class="metric"><span>پرداخت قبوض</span><strong>{{ outgoing|tomans }} تومان</strong></div>
+  <div class="metric"><span>پرداخت مستقیم قبوض</span><strong>{{ outgoing|tomans }} تومان</strong></div>
+  <div class="metric"><span>بازپرداخت از صندوق</span><strong>{{ reimbursed|tomans }} تومان</strong></div>
   <div class="metric"><span>ماندهٔ پایان ماه</span><strong>{{ closing|signed_amount }} تومان</strong></div>
 </div>
 <section class="sheet">
@@ -25,6 +26,18 @@
   {% endif %}
 </section>
 <section class="sheet">
+  <h2>طلب مدیر و مالکان</h2>
+  <p>مجموع طلب در حال حاضر {{ total_payables|tomans }} تومان</p>
+  {% for item in payables %}
+  <article>
+    <div><strong>{{ item.payer }}</strong><p>قبض {{ item.bill.get_utility_display }} · پرداخت {{ item.paid_on|solar }}</p></div>
+    <div><strong>{{ item.to_repay|tomans }} تومان باقی‌مانده</strong>
+      <a class="action" href="{% url 'reimburse_bill' item.pk %}?month={{ month }}">ثبت بازپرداخت</a>
+    </div>
+  </article>
+  {% empty %}<p>طلب باز ثبت نشده است.</p>{% endfor %}
+</section>
+<section class="sheet">
   <h2>گردش صندوق</h2>
   {% if movements %}
   <table>
@@ -32,7 +45,9 @@
     <tbody>{% for row in movements %}
       <tr>
         <th scope="row">
-          {% if row.bill %}
+          {% if row.reimbursement %}
+          <a href="{% url 'reimburse_bill' row.reimbursement.payment_id %}?month={{ month }}">بازپرداخت به {{ row.reimbursement.payment.payer }}</a>
+          {% elif row.bill %}
           <a href="{% url 'bill_payments' row.bill.pk %}?month={{ month }}">پرداخت قبض {{ row.bill.get_utility_display }}</a>
           {% if row.bill.voided_at %}<span> · قبض باطل‌شده</span>{% endif %}
           {% else %}واریز {{ row.unit }}{% if row.person %} · {{ row.person.name }}{% endif %}{% endif %}
