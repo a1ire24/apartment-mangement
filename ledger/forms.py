@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 from django import forms
 from .allocation import METHODS, allocate_expense
-from .dates import PersianDate
+from .dates import PersianDate, date_label
 from .models import Unit, UtilityBill, AccountPerson, BillPayment, ExpenseType
 
 
@@ -130,7 +130,21 @@ class UtilityBillForm(forms.Form):
         for method, label in METHODS.items():
             self.fields[f"percent_{method}"] = forms.IntegerField(label=f"{label} (درصد)", min_value=0,
                                                                  max_value=100, required=False)
+        self.people = {}
+        people_by_unit = {unit.pk: [] for unit in units}
+        for person in AccountPerson.objects.filter(unit__in=units).order_by("role", "-start", "pk"):
+            self.people[str(person.pk)] = person
+            start = date_label(person.start)
+            end = date_label(person.end) if person.end else "ادامه دارد"
+            people_by_unit[person.unit_id].append(
+                (str(person.pk), f"{person.name} ({person.get_role_display()}) · {start} تا {end}")
+            )
         for unit in units:
+            self.fields[f"responsible_{unit.pk}"] = forms.ChoiceField(
+                label=f"مسئول پرداخت {unit}", required=False,
+                choices=[("", "طبق انتساب ماهانه"), *people_by_unit[unit.pk]],
+                widget=forms.Select(attrs={"data-unit": unit.pk}),
+            )
             self.fields[f"consumption_{unit.pk}"] = forms.DecimalField(
                 label=f"مصرف {unit}", min_value=0, max_digits=12, decimal_places=3, required=False,
             )
@@ -157,6 +171,10 @@ class UtilityBillForm(forms.Form):
     @property
     def manual_fields(self):
         return [self[f"manual_{unit.pk}"] for unit in self.units]
+
+    @property
+    def responsibility_fields(self):
+        return [self[f"responsible_{unit.pk}"] for unit in self.units]
 
     def clean(self):
         data = super().clean()
@@ -214,6 +232,7 @@ class UtilityBillForm(forms.Form):
             self.add_error(None, str(exc))
             return data
         occupant_basis = next((part["basis"] for part in details if part["method"] == "occupant_days"), {})
+        data["responsible_people"] = {unit.pk: self.people.get(data[f"responsible_{unit.pk}"]) for unit in units}
         data["weights"] = {int(number): int(days) for number, days in occupant_basis.items()}
         data["config"] = {"method": method, "percentages": percentages, "units": [unit.pk for unit in units],
                           "details": details, "scale": scale, "algorithm": "largest-remainder-v1"}

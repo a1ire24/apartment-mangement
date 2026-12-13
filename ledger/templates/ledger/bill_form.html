@@ -18,6 +18,10 @@
       <div>{{ form.reason.as_field_group }}</div>
     {% endif %}
     {% for field in form.main_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    <fieldset>
+      <legend>مسئول پرداخت سهم هر واحد</legend>
+      {% for field in form.responsibility_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    </fieldset>
     <fieldset data-method-settings="mixed">
       <legend>درصد هر روش</legend>
       {% for field in form.percentage_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
@@ -40,12 +44,13 @@
     {% if preview %}
       <h2>سهم محاسبه‌شدهٔ واحدها</h2>
       <table>
-        <thead><tr><th>واحد</th>{% if water %}<th>نفرروز</th>{% endif %}<th>سهم (ریال)</th></tr></thead>
+        <thead><tr><th>واحد</th>{% if water %}<th>نفرروز</th>{% endif %}<th>سهم (ریال)</th><th>مسئول پرداخت</th></tr></thead>
         <tbody>
           {% for row in preview %}
             <tr><th scope="row">واحد {{ row.unit|persian }}</th>
               {% if water %}<td data-label="نفرروز">{{ row.weight|persian }}</td>{% endif %}
               <td data-label="سهم (ریال)">{{ row.share|persian }}</td>
+              <td data-label="مسئول پرداخت">{% if row.responsibility %}{{ row.responsibility.name }} ({{ row.responsibility.role }}){% else %}طبق انتساب ماهانه{% endif %}</td>
             </tr>
           {% endfor %}
         </tbody>

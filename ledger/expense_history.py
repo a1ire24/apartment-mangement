@@ -2,6 +2,12 @@ from django.utils import timezone
 from .models import ExpenseRevision
 
 
+def responsibility_snapshot(person):
+    if person:
+        return {"id": person.pk, "name": person.name, "role": person.get_role_display()}
+    return None
+
+
 def expense_snapshot(bill):
     return {
         "category": bill.category_name,
@@ -13,8 +19,9 @@ def expense_snapshot(bill):
         "voided": bill.voided_at is not None,
         "allocation": bill.allocation_config,
         "shares": [
-            {"unit_id": share.unit_id, "number": share.unit.number, "amount": share.amount}
-            for share in bill.shares.select_related("unit").order_by("unit__number")
+            {"unit_id": share.unit_id, "number": share.unit.number, "amount": share.amount,
+             "responsibility": responsibility_snapshot(share.responsible_person)}
+            for share in bill.shares.select_related("unit", "responsible_person").order_by("unit__number")
         ],
     }
 

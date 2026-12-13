@@ -16,7 +16,7 @@ def report(month):
     active_shares = active_bill_shares()
     units = list(Unit.objects.order_by("number"))
     past_due, current_due = defaultdict(int), defaultdict(int)
-    for unit_id, posted, _, amount in obligations(end, units):
+    for unit_id, posted, _, amount, _ in obligations(end, units):
         bucket = past_due if posted < month else current_due
         bucket[unit_id] += amount
     month_bills = unit_totals(active_shares.filter(bill__end__gte=month, bill__end__lt=end))

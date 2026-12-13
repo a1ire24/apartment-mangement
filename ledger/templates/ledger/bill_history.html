@@ -12,9 +12,10 @@
   {% if row.snapshot.voided %}<p>وضعیت باطل‌شده</p>{% endif %}
   {% if row.revision.kind == "baseline" %}<p>آخرین اطلاعات موجود هنگام آغاز ثبت تاریخچه.</p>{% endif %}
   <table>
-    <thead><tr><th>واحد</th><th>سهم (تومان)</th></tr></thead>
+    <thead><tr><th>واحد</th><th>سهم (تومان)</th><th>مسئول پرداخت</th></tr></thead>
     <tbody>{% for share in row.snapshot.shares %}<tr>
       <th scope="row">واحد {{ share.number|persian }}</th><td data-label="سهم (تومان)">{{ share.amount|tomans }}</td>
+      <td data-label="مسئول پرداخت">{% if share.responsibility %}{{ share.responsibility.name }} ({{ share.responsibility.role }}){% else %}طبق انتساب ماهانه{% endif %}</td>
     </tr>{% endfor %}</tbody>
   </table>
   {% if row.details %}

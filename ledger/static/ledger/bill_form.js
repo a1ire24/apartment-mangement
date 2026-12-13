@@ -2,6 +2,7 @@ const method = document.querySelector("#id_method");
 const category = document.querySelector("#id_utility");
 const settings = document.querySelectorAll("[data-method-settings]");
 const participants = document.querySelectorAll('input[name="participants"]');
+const responsibilities = document.querySelectorAll("select[data-unit]");
 const preset = method.querySelector('option[value="auto"]');
 
 function refreshAllocationFields() {
@@ -10,6 +11,11 @@ function refreshAllocationFields() {
   if (custom && method.value === "auto") method.value = "equal";
   const mixed = method.value === "mixed";
   const selected = new Set([...participants].filter(input => input.checked).map(input => input.value));
+  for (const input of responsibilities) {
+    const included = selected.has(input.dataset.unit);
+    input.closest("div").hidden = !included;
+    input.disabled = !included;
+  }
   for (const section of settings) {
     const name = section.dataset.methodSettings;
     const percent = document.querySelector(`#id_percent_${name}`);

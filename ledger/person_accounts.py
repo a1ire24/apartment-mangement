@@ -7,22 +7,23 @@ from .settlements import active_bill_shares
 
 
 def obligations(end, units):
-    """Yield (unit, posting month, responsibility month, amount in rials)."""
+    """Yield (unit, posting month, responsibility month, total rials, explicit amounts by person)."""
     unit_ids = [unit.pk for unit in units]
     advances = dict(Charge.objects.filter(month__lt=end).values_list("month", "amount"))
     settled = set(Settlement.objects.filter(month__lt=end).values_list("month", flat=True))
     for month, amount in advances.items():
         for unit in units:
-            yield unit.pk, month, month, amount
+            yield unit.pk, month, month, amount, {}
     for share in active_bill_shares().filter(unit_id__in=unit_ids, bill__end__lt=end).select_related("bill"):
         month = month_start(share.bill.end)
         if month not in advances and month not in settled:
-            yield share.unit_id, month, month, share.amount
+            assigned = {str(share.responsible_person_id): share.amount} if share.responsible_person_id else {}
+            yield share.unit_id, month, month, share.amount, assigned
     for line in SettlementLine.objects.filter(unit_id__in=unit_ids, settlement__month__lt=end).select_related("settlement"):
         month = line.settlement.month
-        yield line.unit_id, month, month, line.adjustment
+        yield line.unit_id, month, month, line.adjustment, line.person_amounts
     for item in SettlementCorrection.objects.filter(line__unit_id__in=unit_ids, month__lt=end).select_related("line__settlement"):
-        yield item.line.unit_id, item.month, item.line.settlement.month, item.amount
+        yield item.line.unit_id, item.month, item.line.settlement.month, item.amount, item.person_amounts
 
 
 def split(amount, allocations, denominator=100):
@@ -49,11 +50,14 @@ def account_rows(unit, month):
             daily.add(rule.month)
         rules[rule.month].append((rule.person_id, rule.days if rule.days is not None else rule.percent))
     opening.update(split(unit.opening, rules[None]))
-    # Split the total for each responsibility period once, then post only changes
-    # to the computed allocation as adjustments arrive in later months.
+    # Post explicit shares directly and apply monthly rules to the remaining amount.
+    # Split the cumulative remainder so later adjustments preserve rounding.
     events = defaultdict(lambda: defaultdict(int))
-    for _, posted, responsible, amount in obligations(end, [unit]):
-        events[responsible][posted] += amount
+    for _, posted, responsible, amount, assigned in obligations(end, [unit]):
+        bucket = opening if posted < month else due
+        for person_id, value in assigned.items():
+            bucket[int(person_id)] += value
+        events[responsible][posted] += amount - sum(assigned.values())
     for responsible, postings in events.items():
         cumulative = 0
         previous = {}

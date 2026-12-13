@@ -571,3 +571,105 @@ class LedgerTest(TestCase):
         bill.refresh_from_db()
         self.assertEqual(bill.recorded_at, recorded_at)
         self.assertEqual(bill.amount, 20000)
+
+    def test_expense_assigns_each_share_to_a_person_from_its_unit(self):
+        from .models import BillShare, Charge, UtilityBill
+
+        Charge.objects.all().delete()
+        start = jdatetime.date(1405, 7, 1).togregorian()
+        move = jdatetime.date(1405, 7, 10).togregorian()
+        other = Unit.objects.create(number=5)
+        owner = self.unit.people.create(name="مالک واحد چهار", role="owner", start=start)
+        resident = self.unit.people.create(name="ساکن واحد چهار", role="resident", start=start)
+        former = other.people.create(name="ساکن قبلی واحد پنج", role="resident", start=start, end=move)
+        self.client.post(reverse("allocate_accounts", args=[self.unit.pk])+MEHR,
+                         {str(resident.pk):100, "reason":"سهم هزینه‌های ماهانه"})
+        fallback = UtilityBill.objects.create(utility="gas", start=start, end=move, amount=3000, source="manual")
+        BillShare.objects.create(bill=fallback, unit=self.unit, amount=fallback.amount)
+        first_field, second_field = f"responsible_{self.unit.pk}", f"responsible_{other.pk}"
+        payload = {"utility":"electricity", "method":"equal", "amount":"20000",
+                   "start":"1405/07/01", "end":"1405/07/11", "participants":[self.unit.pk, other.pk],
+                   first_field:owner.pk, second_field:former.pk}
+        url = reverse("bill_add")+MEHR
+        invalid = self.client.post(url, {**payload, first_field:former.pk, "action":"preview"})
+        self.assertIn(first_field, invalid.context["form"].errors)
+
+        saved = self.client.post(url, {**payload, "action":"draft"})
+        draft = self.client.get(saved.url)
+        self.assertEqual(draft.context["form"][first_field].value(), str(owner.pk))
+        draft_data = {**payload, "draft_revision":draft.context["draft_revision"]}
+        preview = self.client.post(saved.url, {**draft_data, "action":"preview"})
+        self.assertEqual([row["responsibility"]["id"] for row in preview.context["preview"]],
+                         [owner.pk, former.pk])
+        confirm = {**draft_data, "action":"confirm", "preview_token":preview.context["preview_token"]}
+        stale = self.client.post(saved.url, {**confirm, first_field:resident.pk})
+        self.assertContains(stale, "دوباره بررسی کنید")
+        self.assertFalse(UtilityBill.objects.filter(utility="electricity").exists())
+        self.assertRedirects(self.client.post(saved.url, confirm), "/"+MEHR)
+        bill = UtilityBill.objects.get(utility="electricity")
+        self.assertEqual(dict(bill.shares.values_list("unit_id", "responsible_person_id")),
+                         {self.unit.pk:owner.pk, other.pk:former.pk})
+        for unit, person, expected in [(self.unit, owner, "۱٬۰۰۰"), (self.unit, resident, "۳۰۰"),
+                                       (other, former, "۱٬۰۰۰")]:
+            accounts = self.client.get(reverse("unit_accounts", args=[unit.pk])+MEHR)
+            due = {row["person"]:row["due"] for row in accounts.context["rows"]}
+            self.assertEqual(due[person], f"{expected} تومان بدهکار")
+        proration = self.client.get(reverse("prorate_accounts", args=[self.unit.pk])+MEHR)
+        self.assertEqual(proration.context["amount"], "۳۰۰")
+        self.assertContains(self.client.get(reverse("bill_history", args=[bill.pk])+MEHR), former.name)
+
+    def test_settled_expense_reassignment_posts_a_person_only_correction(self):
+        from .models import Settlement, SettlementCorrection, UtilityBill
+
+        start = jdatetime.date(1405, 7, 1).togregorian()
+        next_month = jdatetime.date(1405, 8, 1).togregorian()
+        owner = self.unit.people.create(name="مالک نمونه", role="owner", start=start)
+        resident = self.unit.people.create(name="ساکن نمونه", role="resident", start=start)
+        self.client.post(reverse("allocate_accounts", args=[self.unit.pk])+MEHR,
+                         {str(resident.pk):100, "reason":"شارژ علی‌الحساب ساکن"})
+        self.add_deposit(unit=self.unit.pk, person=resident.pk, amount="5000000")
+        responsible = f"responsible_{self.unit.pk}"
+        payload = {"utility":"gas", "method":"equal", "amount":"1000000",
+                   "start":"1405/07/01", "end":"1405/07/11", "participants":[self.unit.pk], responsible:owner.pk}
+
+        def confirm(url, data):
+            preview = self.client.post(url, {**data, "action":"preview"})
+            return self.client.post(url, {**data, "action":"confirm",
+                                          "preview_token":preview.context["preview_token"]})
+
+        def due(month):
+            response = self.client.get(reverse("unit_accounts", args=[self.unit.pk])+month)
+            return {row["person"]:row["due"] for row in response.context["rows"]}
+
+        self.assertRedirects(confirm(reverse("bill_add")+MEHR, payload), "/"+MEHR)
+        bill = UtilityBill.objects.get()
+        self.assertEqual(due(MEHR)[owner], "۰ تومان · تسویه")
+        settle = reverse("settle_month")+MEHR
+        preview = self.client.get(settle)
+        self.assertContains(preview, owner.name)
+        self.assertRedirects(self.client.post(settle, {"action":"confirm",
+                             "preview_token":preview.context["preview_token"]}), "/"+MEHR)
+        line = Settlement.objects.get().lines.get()
+        self.assertEqual(line.person_amounts, {str(owner.pk):1000000})
+        settled_due = due(MEHR)
+        self.assertEqual(settled_due[owner], "۱۰۰٬۰۰۰ تومان بدهکار")
+        self.assertEqual(settled_due[resident], "۰ تومان · تسویه")
+        settled_total = self.client.get("/"+MEHR).context["rows"][0]["closing"]
+        edit = reverse("bill_edit", args=[bill.pk])+MEHR
+        self.assertEqual(self.client.get(edit).context["form"][responsible].value(), owner.pk)
+        with patch("ledger.settlements.current_month", return_value=next_month):
+            self.assertRedirects(confirm(edit, {**payload, responsible:resident.pk, "reason":"اصلاح مسئول"}), "/"+MEHR)
+            correction = SettlementCorrection.objects.get()
+            self.assertEqual((correction.amount, correction.person_amounts),
+                             (0, {str(owner.pk):-1000000, str(resident.pk):1000000}))
+            self.assertEqual(due(MEHR), settled_due)
+            self.assertEqual(due(ABAN)[owner], "۱۰۰٬۰۰۰ تومان بستانکار")
+            self.assertEqual(due(ABAN)[resident], "۱۰۰٬۰۰۰ تومان بدهکار")
+            self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["closing"], settled_total)
+            self.client.post(reverse("bill_void", args=[bill.pk]), {"action":"confirm", "reason":"قبض تکراری"})
+        reversal = SettlementCorrection.objects.latest("pk")
+        self.assertEqual((reversal.amount, reversal.person_amounts), (-1000000, {str(resident.pk):-1000000}))
+        self.assertEqual(due(ABAN)[resident], "۰ تومان · تسویه")
+        history = self.client.get(reverse("bill_history", args=[bill.pk])+MEHR)
+        self.assertContains(history, owner.name)
+        self.assertContains(history, resident.name)

@@ -118,6 +118,7 @@ class BillShare(models.Model):
     bill = models.ForeignKey(UtilityBill, on_delete=models.PROTECT, related_name="shares")
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT)
     amount = models.PositiveBigIntegerField()
+    responsible_person = models.ForeignKey("AccountPerson", null=True, blank=True, on_delete=models.PROTECT)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["bill", "unit"], name="unique_bill_share")]
@@ -144,6 +145,7 @@ class SettlementLine(models.Model):
     advance = models.PositiveBigIntegerField()
     actual = models.PositiveBigIntegerField()
     adjustment = models.BigIntegerField()
+    person_amounts = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["settlement", "unit"], name="unique_settlement_unit")]
@@ -153,6 +155,7 @@ class SettlementCorrection(models.Model):
     line = models.ForeignKey(SettlementLine, on_delete=models.PROTECT, related_name="corrections")
     month = models.DateField(db_index=True)
     amount = models.BigIntegerField()
+    person_amounts = models.JSONField(default=dict, blank=True)
     reason = models.CharField(max_length=180)
     created = models.DateTimeField(auto_now_add=True)
 

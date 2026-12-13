@@ -12,7 +12,7 @@
 </tbody></table>{% else %}<p>برای ثبت ماندهٔ اولیه، اولین واحد را اضافه کنید.</p>{% endif %}</section>
 {% if corrections %}<section class="sheet"><h2>اصلاحیه‌های دوره‌های قبل</h2>
 {% for item in corrections %}<article><div>{{ item.line.unit }} · {{ item.line.settlement.month|solar:True }}<p>{{ item.reason }}</p></div>
-<strong>{% if item.amount < 0 %}بستانکاری{% else %}بدهی{% endif %} {{ item.amount|tomans }} تومان</strong></article>{% endfor %}</section>{% endif %}
+<strong>{% if item.amount %}{% if item.amount < 0 %}بستانکاری{% else %}بدهی{% endif %} {{ item.amount|tomans }} تومان{% else %}تغییر انتساب سهم هزینه{% endif %}</strong></article>{% endfor %}</section>{% endif %}
 <section class="sheet" id="deposits"><div class="section-title"><h2>{% if filtered %}واریزهای در انتظار شناسایی{% else %}واریزهای ماه{% endif %}</h2>{% if filtered %}<a href="?month={{ month }}#deposits">همهٔ واریزها</a>{% endif %}</div>
 {% for entry in entries %}<article><div><strong>{{ entry.amount|tomans }} تومان</strong><p>{{ entry.bank_date|solar }}{% if entry.reference %} · پیگیری {{ entry.reference }}{% endif %}</p></div><div>
 {% if entry.void %}باطل شده{% else %}{% if entry.unit %}{{ entry.unit }} · {% if entry.person %}{{ entry.person.name }}{% else %}بدون انتساب{% endif %}<p>تأیید {{ entry.confirmed|confirmed_day }}</p>{% else %}در انتظار شناسایی{% endif %} <a class="action" href="{% url 'deposit_edit' entry.pk %}?month={{ month }}">بررسی واریز ←</a>{% endif %}</div></article>{% empty %}<p>واریزی در این فهرست وجود ندارد.</p>{% endfor %}</section>
@@ -29,6 +29,6 @@
 <a class="action" href="{% url 'bill_history' bill.pk %}?month={{ month }}">تاریخچهٔ نسخه‌ها</a>
 <p>پرداخت‌شده {{ bill.paid_total|tomans }} تومان{% if not bill.voided_at %} · ماندهٔ پرداخت‌نشده {{ bill.outstanding|tomans }} تومان{% endif %}</p>
 <a class="action" href="{% url 'bill_payments' bill.pk %}?month={{ month }}">{% if bill.outstanding and not bill.voided_at %}ثبت پرداخت قبض{% else %}سوابق پرداخت{% endif %}</a></div>
-<div>{% for share in bill.shares.all %}<div>{{ share.unit }} · {{ share.amount|tomans }} تومان</div>{% endfor %}</div></article>{% endfor %}</details>{% endif %}</section>
+<div>{% for share in bill.shares.all %}<div>{{ share.unit }} · {{ share.amount|tomans }} تومان{% if share.responsible_person %} · {{ share.responsible_person.name }} ({{ share.responsible_person.get_role_display }}){% endif %}</div>{% endfor %}</div></article>{% endfor %}</details>{% endif %}</section>
 <div id="notice" role="status"></div><dialog><h2>خلاصه‌حساب واحد</h2><textarea readonly aria-label="متن خلاصه‌حساب"></textarea><form method="dialog"><button>بستن</button></form></dialog>
 <script src="{% static 'ledger/copy.js' %}" defer></script>{% endblock %}

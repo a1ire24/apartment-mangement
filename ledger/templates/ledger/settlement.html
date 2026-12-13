@@ -8,10 +8,11 @@
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if rows %}
   <table>
-    <thead><tr><th>واحد</th><th>شارژ (تومان)</th><th>هزینهٔ واقعی (تومان)</th><th>تعدیل (تومان)</th></tr></thead>
+    <thead><tr><th>واحد</th><th>شارژ (تومان)</th><th>هزینهٔ واقعی (تومان)</th><th>تعدیل (تومان)</th>{% if has_responsibility %}<th>سهم‌های منتسب</th>{% endif %}</tr></thead>
     <tbody>{% for row in rows %}
       <tr><th scope="row">{{ row.unit }}</th><td data-label="شارژ (تومان)">{{ row.advance }}</td>
-        <td data-label="هزینهٔ واقعی (تومان)">{{ row.actual }}</td><td data-label="تعدیل (تومان)">{{ row.adjustment }}</td></tr>
+        <td data-label="هزینهٔ واقعی (تومان)">{{ row.actual }}</td><td data-label="تعدیل (تومان)">{{ row.adjustment }}</td>
+        {% if has_responsibility %}<td data-label="سهم‌های منتسب">{% for person, amount in row.assigned %}<div>{{ person.name }} ({{ person.get_role_display }}) · {{ amount }} تومان</div>{% empty %}—{% endfor %}</td>{% endif %}</tr>
     {% endfor %}</tbody>
   </table>
   <form method="post" class="fields">

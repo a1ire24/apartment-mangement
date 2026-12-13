@@ -15,7 +15,7 @@ from .dates import PersianDate, current_month, date_input, date_label, fa, follo
 from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm, ExpenseTypeForm, UnitAreaForm
 from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType, ExpenseDraft, ExpenseRevision
 from .allocation import METHODS
-from .expense_history import ensure_baseline, record_revision
+from .expense_history import ensure_baseline, record_revision, responsibility_snapshot
 from .cash import bills_with_payments, cash_report, personal_payments
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
@@ -60,7 +60,8 @@ def dashboard(request):
         "settled":Settlement.objects.filter(month=month).exists(),
         "corrections":SettlementCorrection.objects.filter(month=month).select_related(
             "line__unit", "line__settlement").order_by("pk"), "count":fa(pending.count()), "total":money(total),
-        "bills":bills_with_payments().select_related("expense_type").order_by("-end", "utility").prefetch_related("shares__unit"),
+        "bills":bills_with_payments().select_related("expense_type").order_by("-end", "utility").prefetch_related(
+            "shares__unit", "shares__responsible_person"),
         "filtered":request.GET.get("pending")=="1", "entries":entries})
 
 
@@ -221,6 +222,8 @@ def bill_form(request, pk=None, draft_id=None):
         initial.update(utility=category, start=date_input(bill.start), end=date_input(bill.end), amount=bill.amount)
         initial["method"] = config.get("method", "auto")
         initial["participants"] = config.get("units", initial["participants"])
+        initial.update({f"responsible_{unit_id}": person_id for unit_id, person_id in
+                        bill.shares.values_list("unit_id", "responsible_person_id")})
         initial.update({f"percent_{method}": weight for method, weight in config.get("percentages", {}).items()})
         for part in config.get("details", []):
             if part["method"] in {"consumption", "manual"}:
@@ -257,7 +260,8 @@ def bill_form(request, pk=None, draft_id=None):
                   "expense_type": category}
         selected = [unit for unit in units if unit.number in data["shares"]]
         preview = [{"unit": unit.number, "share": data["shares"][unit.number],
-                    "weight": data["weights"].get(unit.number, 0)}
+                    "weight": data["weights"].get(unit.number, 0),
+                    "responsibility": responsibility_snapshot(data["responsible_people"][unit.pk])}
                    for unit in selected]
         details = [
             {**part, "label": METHODS[part["method"]],
@@ -297,8 +301,11 @@ def bill_form(request, pk=None, draft_id=None):
                                                       recorded_at=timezone.now())
                 bill.shares.exclude(unit__in=selected).delete()
                 BillShare.objects.bulk_create([
-                    BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number]) for unit in selected
-                ], update_conflicts=True, unique_fields=["bill", "unit"], update_fields=["amount"])
+                    BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number],
+                              responsible_person=data["responsible_people"][unit.pk])
+                    for unit in selected
+                ], update_conflicts=True, unique_fields=["bill", "unit"],
+                   update_fields=["amount", "responsible_person"])
                 kind = ExpenseRevision.Kind.EDITED if pk is not None else ExpenseRevision.Kind.CREATED
                 record_revision(bill, kind, data.get("reason", ""))
                 record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}")
@@ -427,8 +434,8 @@ def settle_month(request):
     charge = Charge.objects.filter(month=month).first()
     advance = charge.amount if charge else 0
     units = list(Unit.objects.order_by("number"))
-    actual = actual_costs(month)
-    snapshot = [month.isoformat(), advance, [[u.pk, actual.get(u.pk, 0)] for u in units]]
+    actual, person_amounts = actual_costs(month)
+    snapshot = [month.isoformat(), advance, [[u.pk, actual[u.pk], person_amounts[u.pk]] for u in units]]
     salt = "ledger.settlement"
     error = ""
     if request.method == "POST" and units:
@@ -439,17 +446,22 @@ def settle_month(request):
         if reviewed == snapshot and request.POST.get("action") == "confirm":
             settlement = Settlement.objects.create(month=month)
             SettlementLine.objects.bulk_create([
-                SettlementLine(settlement=settlement, unit=unit, advance=advance,
-                               actual=actual.get(unit.pk, 0), adjustment=actual.get(unit.pk, 0) - advance)
+                SettlementLine(settlement=settlement, unit=unit, advance=advance, actual=actual[unit.pk],
+                               adjustment=actual[unit.pk] - advance, person_amounts=person_amounts[unit.pk])
                 for unit in units
             ])
             return redirect(home(month))
         error = "اطلاعات تسویه تغییر کرده یا تأیید منقضی شده است. دوباره بررسی کنید."
+    person_ids = {int(person_id) for amounts in person_amounts.values() for person_id in amounts}
+    people = AccountPerson.objects.in_bulk(person_ids)
     return render(request, "ledger/settlement.html", {
         "back": home(month), "month_title": date_label(month, True), "error": error,
         "preview_token": signing.dumps(snapshot, salt=salt),
-        "rows": [{"unit": unit, "advance": money(advance), "actual": money(actual.get(unit.pk, 0)),
-                  "adjustment": signed_money(actual.get(unit.pk, 0) - advance)} for unit in units],
+        "has_responsibility": bool(person_ids),
+        "rows": [{"unit": unit, "advance": money(advance), "actual": money(actual[unit.pk]),
+                  "adjustment": signed_money(actual[unit.pk] - advance),
+                  "assigned": [(people[int(person_id)], money(amount))
+                               for person_id, amount in person_amounts[unit.pk].items()]} for unit in units],
     })
 
 
@@ -526,7 +538,7 @@ def allocate_accounts(request, pk, opening=False):
         return redirect(back)
     title = "انتساب ماندهٔ اولیه" if opening else f"انتساب هزینهٔ {date_label(month, True)}"
     return form_page(request, title, form, back=back,
-                     note="هر درصد سهم یک شخص از مبلغ این دوره یا ماندهٔ اولیه است. باقی‌مانده بدون انتساب می‌ماند.")
+                     note="درصدها برای مبلغ مشمول انتساب ماهانه یا ماندهٔ اولیه هستند. باقی‌مانده بدون انتساب می‌ماند.")
 
 
 @manager_only
@@ -548,7 +560,7 @@ def prorate_accounts(request, pk):
     initial = saved_days or {str(person.pk): proposal.get(person.pk, 0) for person in people}
     form = AllocationForm(request.POST if request.method == "POST" else None, people=people,
                           initial=initial, total=total_days, daily=True)
-    amount = sum(value for _, posted, responsible, value in obligations(end, [unit])
+    amount = sum(value - sum(assigned.values()) for _, posted, responsible, value, assigned in obligations(end, [unit])
                  if posted == month and responsible == month)
     weights = {int(key): value for key, value in initial.items()}
     token = ""
