@@ -1,12 +1,27 @@
-{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% extends 'ledger/base.html' %}{% load static ledger_display %}
 {% block title %}{{ title }} | حساب ساختمان{% endblock %}
 {% block content %}
 <section class="sheet narrow">
   <a href="{{ back }}">بازگشت به گزارش</a>
   <h1>{{ title }}</h1>
+  <a href="{% url 'expense_types' %}?month={{ month }}">مدیریت انواع هزینه</a>
   <form method="post" class="fields">
     {% csrf_token %}
-    {{ form.as_div }}
+    {{ form.non_field_errors }}
+    {% for field in form.main_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    <fieldset data-method-settings="mixed">
+      <legend>درصد هر روش</legend>
+      {% for field in form.percentage_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    </fieldset>
+    <fieldset data-method-settings="consumption">
+      <legend>مصرف واحدهای مشمول</legend>
+      {% for field in form.consumption_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    </fieldset>
+    <fieldset data-method-settings="manual">
+      <legend>مبلغ دستی واحدهای مشمول</legend>
+      <p>جمع مبالغ باید برابر مبلغ کل یا بخش دستی در تقسیم ترکیبی باشد.</p>
+      {% for field in form.manual_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
+    </fieldset>
     <button name="action" value="preview">محاسبه و پیش‌نمایش سهم‌ها</button>
     {% if preview %}
       <h2>سهم محاسبه‌شدهٔ واحدها</h2>
@@ -21,9 +36,26 @@
           {% endfor %}
         </tbody>
       </table>
+      {% if details %}
+        <details>
+          <summary>جزئیات محاسبه و گرد کردن</summary>
+          <p>دقت تقسیم {% if scale == 10 %}یک تومان{% else %}یک ریال{% endif %} است. باقی‌مانده به بزرگ‌ترین بخش‌های کسری می‌رسد. در تساوی سهم واحدها، شمارهٔ کمتر اولویت دارد.</p>
+          {% for part in details %}
+            <h3>{{ part.label }} · {{ part.percent|persian }}٪ · {{ part.amount|tomans }} تومان</h3>
+            <table>
+              <thead><tr><th>واحد</th><th>مبنای تقسیم</th><th>سهم (تومان)</th></tr></thead>
+              <tbody>{% for row in part.rows %}
+                <tr><th scope="row">واحد {{ row.unit|persian }}</th><td data-label="مبنا">{{ row.basis|persian }}</td>
+                <td data-label="سهم (تومان)">{{ row.share|tomans }}</td></tr>
+              {% endfor %}</tbody>
+            </table>
+          {% endfor %}
+        </details>
+      {% endif %}
       <input type="hidden" name="preview_token" value="{{ preview_token }}">
-      <button name="action" value="confirm">تأیید و ذخیرهٔ قبض</button>
+      <button name="action" value="confirm">تأیید و ذخیره</button>
     {% endif %}
   </form>
 </section>
+<script src="{% static 'ledger/bill_form.js' %}" defer></script>
 {% endblock %}

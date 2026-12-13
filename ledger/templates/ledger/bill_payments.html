@@ -1,9 +1,9 @@
 {% extends 'ledger/base.html' %}{% load ledger_display %}
-{% block title %}پرداخت قبض {{ bill.get_utility_display }}{% endblock %}
+{% block title %}پرداخت قبض {{ bill.category_name }}{% endblock %}
 {% block content %}
 <section class="sheet narrow">
   <a href="{{ back }}">بازگشت به سوابق قبوض</a>
-  <h1>پرداخت قبض {{ bill.get_utility_display }}</h1>
+  <h1>پرداخت قبض {{ bill.category_name }}</h1>
   <p>{{ bill.start|solar }} تا {{ bill.end|solar }} · مبلغ قبض {{ bill.amount|tomans }} تومان</p>
   <p>مجموع پرداخت‌شده {{ bill.paid_total|tomans }} تومان</p>
   {% if bill.voided_at %}<p>قبض باطل‌شده است. سوابق پرداخت و بازپرداخت آن در دسترس‌اند.</p>

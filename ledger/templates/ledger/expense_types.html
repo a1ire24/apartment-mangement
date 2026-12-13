@@ -1,0 +1,16 @@
+{% extends 'ledger/base.html' %}
+{% block title %}انواع هزینه{% endblock %}
+{% block content %}
+<section class="sheet narrow">
+  <a href="{{ back }}">بازگشت به گزارش</a>
+  <h1>انواع هزینه</h1>
+  <p>آب، برق و گاز از ابتدا در فهرست ثبت هزینه هستند.</p>
+  {% if types %}<ul>{% for type in types %}<li>{{ type.name }}</li>{% endfor %}</ul>{% endif %}
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button>افزودن نوع هزینه</button>
+  </form>
+  <a href="{% url 'bill_add' %}?month={{ month }}">ثبت هزینه یا قبض</a>
+</section>
+{% endblock %}

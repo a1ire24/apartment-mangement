@@ -10,6 +10,7 @@ class Building(models.Model):
 class Unit(models.Model):
     number = models.PositiveIntegerField(unique=True)
     opening = models.BigIntegerField(default=0)
+    area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
 
     def __str__(self):
         from .dates import fa
@@ -47,10 +48,20 @@ class Challenge(models.Model):
     attempts = models.PositiveSmallIntegerField(default=0)
 
 
+class ExpenseType(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+
+    def __str__(self):
+        return self.name
+
+
 class UtilityBill(models.Model):
     utility = models.CharField(max_length=16, choices=[
         ("water", "آب"), ("electricity", "برق"), ("gas", "گاز"),
     ])
+    expense_type = models.ForeignKey(ExpenseType, null=True, blank=True, on_delete=models.PROTECT)
+    allocation_config = models.JSONField(default=dict, blank=True)
+    submission_key = models.UUIDField(null=True, unique=True)
     start = models.DateField()
     end = models.DateField(db_index=True)
     amount = models.PositiveBigIntegerField()
@@ -58,9 +69,16 @@ class UtilityBill(models.Model):
     voided_at = models.DateTimeField(null=True, blank=True)
     void_reason = models.TextField(blank=True)
 
+    @property
+    def category_name(self):
+        return self.expense_type.name if self.expense_type_id else self.get_utility_display()
+
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["utility", "start", "end"], condition=models.Q(voided_at__isnull=True),
-                                               name="unique_active_bill_period")]
+        constraints = [models.UniqueConstraint(
+            fields=["utility", "start", "end"],
+            condition=models.Q(voided_at__isnull=True, expense_type__isnull=True),
+            name="unique_active_utility_period",
+        )]
 
 
 class BillShare(models.Model):

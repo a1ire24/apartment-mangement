@@ -30,7 +30,7 @@
   <p>مجموع طلب در حال حاضر {{ total_payables|tomans }} تومان</p>
   {% for item in payables %}
   <article>
-    <div><strong>{{ item.payer }}</strong><p>قبض {{ item.bill.get_utility_display }} · پرداخت {{ item.paid_on|solar }}</p></div>
+    <div><strong>{{ item.payer }}</strong><p>قبض {{ item.bill.category_name }} · پرداخت {{ item.paid_on|solar }}</p></div>
     <div><strong>{{ item.to_repay|tomans }} تومان باقی‌مانده</strong>
       <a class="action" href="{% url 'reimburse_bill' item.pk %}?month={{ month }}">ثبت بازپرداخت</a>
     </div>
@@ -48,7 +48,7 @@
           {% if row.reimbursement %}
           <a href="{% url 'reimburse_bill' row.reimbursement.payment_id %}?month={{ month }}">بازپرداخت به {{ row.reimbursement.payment.payer }}</a>
           {% elif row.bill %}
-          <a href="{% url 'bill_payments' row.bill.pk %}?month={{ month }}">پرداخت قبض {{ row.bill.get_utility_display }}</a>
+          <a href="{% url 'bill_payments' row.bill.pk %}?month={{ month }}">پرداخت قبض {{ row.bill.category_name }}</a>
           {% if row.bill.voided_at %}<span> · قبض باطل‌شده</span>{% endif %}
           {% else %}واریز {{ row.unit }}{% if row.person %} · {{ row.person.name }}{% endif %}{% endif %}
           {% if row.reference %}<p>پیگیری {{ row.reference }}</p>{% endif %}

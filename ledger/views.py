@@ -1,4 +1,5 @@
 from decimal import Decimal
+from uuid import uuid4
 from django import forms
 from django.core import signing
 from django.db import transaction
@@ -10,9 +11,9 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from .access import manager_only
 from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
-from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm
-from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement
-from .allocation import allocate_bill
+from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm, ExpenseTypeForm, UnitAreaForm
+from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType
+from .allocation import METHODS, allocate_bill
 from .cash import bills_with_payments, cash_report, personal_payments
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
@@ -57,7 +58,7 @@ def dashboard(request):
         "settled":Settlement.objects.filter(month=month).exists(),
         "corrections":SettlementCorrection.objects.filter(month=month).select_related(
             "line__unit", "line__settlement").order_by("pk"), "count":fa(pending.count()), "total":money(total),
-        "bills":bills_with_payments().order_by("-end", "utility").prefetch_related("shares__unit"),
+        "bills":bills_with_payments().select_related("expense_type").order_by("-end", "utility").prefetch_related("shares__unit"),
         "filtered":request.GET.get("pending")=="1", "entries":entries})
 
 
@@ -205,51 +206,80 @@ def bill_form(request, pk=None):
     month = selected_month(request, building)
     units = list(Unit.objects.order_by("number"))
     bill = get_object_or_404(UtilityBill, pk=pk, voided_at__isnull=True) if pk is not None else None
-    initial = {}
+    initial = {"participants": [unit.pk for unit in units], "method": "auto"}
     original = None
     if bill:
-        initial = {"utility": bill.utility, "start": date_input(bill.start),
-                   "end": date_input(bill.end), "amount": bill.amount}
-        original = [bill.pk, bill.utility, bill.start.isoformat(), bill.end.isoformat(), bill.amount]
+        config = bill.allocation_config
+        category = f"type:{bill.expense_type_id}" if bill.expense_type_id else bill.utility
+        initial.update(utility=category, start=date_input(bill.start), end=date_input(bill.end), amount=bill.amount)
+        initial["method"] = config.get("method", "auto")
+        initial["participants"] = config.get("units", initial["participants"])
+        initial.update({f"percent_{method}": weight for method, weight in config.get("percentages", {}).items()})
+        for part in config.get("details", []):
+            if part["method"] in {"consumption", "manual"}:
+                for unit in units:
+                    initial[f"{part['method']}_{unit.pk}"] = part["basis"].get(str(unit.number))
+        original = [bill.pk, category, bill.start.isoformat(), bill.end.isoformat(), bill.amount, config,
+                    [list(share) for share in bill.shares.order_by("unit_id").values_list("unit_id", "amount")]]
+
     form = UtilityBillForm(request.POST if request.method == "POST" else None,
-                           units=units, ledger_start=building.start, initial=initial)
-    preview = None
-    token = ""
+                           units=units, ledger_start=building.start, initial=initial, existing=bill)
+    preview, details, token = None, [], ""
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
-        period = {"utility": data["utility"], "start": data["start"], "end": data["end"]}
+        config = data["config"]
+        category = data["expense_type"]
+        period = {"utility": "" if category else data["utility"], "start": data["start"], "end": data["end"],
+                  "expense_type": category}
+        selected = [unit for unit in units if unit.number in data["shares"]]
         preview = [{"unit": unit.number, "share": data["shares"][unit.number],
-                    "weight": data["weights"][unit.number]} for unit in units]
+                    "weight": data["weights"].get(unit.number, data["weights"].get(str(unit.number), 0))}
+                   for unit in selected]
+        details = [
+            {**part, "label": METHODS[part["method"]],
+             "rows": [{"unit": unit.number, "basis": part["basis"][str(unit.number)],
+                       "share": part["shares"][str(unit.number)]} for unit in selected]}
+            for part in config.get("details", [])
+        ]
         snapshot = [data["utility"], data["start"].isoformat(), data["end"].isoformat(),
-                    data["amount"], preview, original]
+                    data["amount"], [unit.pk for unit in selected], preview, config, original]
         salt = "ledger.bill-preview"
-        token = signing.dumps(snapshot, salt=salt)
+        token = signing.dumps([snapshot, str(uuid4())], salt=salt)
         if request.POST.get("action") == "confirm":
             try:
-                reviewed = signing.loads(request.POST.get("preview_token", ""), salt=salt, max_age=1800)
-            except signing.BadSignature:
+                reviewed, submission_key = signing.loads(request.POST.get("preview_token", ""), salt=salt, max_age=1800)
+            except (signing.BadSignature, ValueError):
                 reviewed = None
             if reviewed != snapshot:
-                form.add_error(None, "اطلاعات قبض یا سهم‌ها تغییر کرده‌اند یا تأیید منقضی شده است. دوباره بررسی کنید.")
-            elif UtilityBill.objects.filter(**period, voided_at__isnull=True).exclude(pk=pk).exists():
+                form.add_error(None, "اطلاعات هزینه یا سهم‌ها تغییر کرده‌اند یا تأیید منقضی شده است. دوباره بررسی کنید.")
+            elif category and bill is None and UtilityBill.objects.filter(submission_key=submission_key).exists():
+                return redirect(home(data["end"]))
+            elif not category and UtilityBill.objects.filter(**period, voided_at__isnull=True).exclude(pk=pk).exists():
                 form.add_error(None, "قبضی از همین نوع برای این دوره قبلاً ثبت شده است.")
                 preview = None
             else:
                 affected_dates = [bill.end] if bill else []
+                values = {**period, "amount": data["amount"], "allocation_config": config}
                 if bill:
-                    bill.utility, bill.start, bill.end = period["utility"], period["start"], period["end"]
-                    bill.amount = data["amount"]
-                    bill.save(update_fields=["utility", "start", "end", "amount"])
+                    for field, value in values.items():
+                        setattr(bill, field, value)
+                    bill.save(update_fields=list(values))
                 else:
-                    bill = UtilityBill.objects.create(**period, amount=data["amount"], source="manual")
+                    bill = UtilityBill.objects.create(**values, source="manual", submission_key=submission_key)
+                bill.shares.exclude(unit__in=selected).delete()
                 BillShare.objects.bulk_create([
-                    BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number]) for unit in units
+                    BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number]) for unit in selected
                 ], update_conflicts=True, unique_fields=["bill", "unit"], update_fields=["amount"])
-                record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح قبض {fa(bill.pk)}")
+                record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}")
                 return redirect(home(data["end"]))
     return render(request, "ledger/bill_form.html", {
-        "title": "اصلاح قبض" if pk is not None else "ثبت قبض جدید", "form": form, "back": home(month), "preview": preview, "preview_token": token,
-        "water": preview and form.cleaned_data["utility"] == "water",
+        "title": "اصلاح هزینه" if pk is not None else "ثبت هزینه یا قبض",
+        "form": form, "back": home(month), "preview": preview, "preview_token": token,
+        "details": details, "scale": form.cleaned_data["config"].get("scale") if preview else None,
+        "water": preview and bool(form.cleaned_data["weights"]) and
+                 (form.cleaned_data["utility"] == "water"
+                  or "occupant_days" in form.cleaned_data["config"].get("percentages", {})),
+        "month": date_input(month, True),
     })
 
 
@@ -314,7 +344,7 @@ def residence_edit(request, unit_id, pk=None):
                     period.start, period.end, period.people = start, end, data["people"]
                     period.save()
                     affected_dates = []
-                    for bill in UtilityBill.objects.filter(affected, utility="water", voided_at__isnull=True):
+                    for bill in UtilityBill.objects.filter(affected, utility="water", voided_at__isnull=True, allocation_config={}):
                         rows = list(bill.shares.select_related("unit"))
                         shares = allocate_bill("water", bill.start, bill.end, bill.amount,
                                                [row.unit.number for row in rows])
@@ -599,3 +629,33 @@ def reimburse_bill(request, pk):
         "payment": payment, "entries": payment.reimbursements.order_by("paid_on", "pk"),
         "form": form, "back": cash_url(month),
     })
+
+
+@manager_only
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def expense_types(request):
+    month = selected_month(request, get_object_or_404(Building, pk=1))
+    form = ExpenseTypeForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        ExpenseType.objects.create(name=form.cleaned_data["name"])
+        return redirect(reverse("expense_types") + "?month=" + date_input(month, True))
+    return render(request, "ledger/expense_types.html", {
+        "form": form, "types": ExpenseType.objects.order_by("name"),
+        "month": date_input(month, True), "back": home(month),
+    })
+
+
+@manager_only
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def unit_area(request, pk):
+    unit = get_object_or_404(Unit, pk=pk)
+    month = selected_month(request, get_object_or_404(Building, pk=1))
+    form = UnitAreaForm(request.POST if request.method == "POST" else None, initial={"area":unit.area})
+    back = home(month)
+    if request.method == "POST" and form.is_valid():
+        unit.area = form.cleaned_data["area"]
+        unit.save(update_fields=["area"])
+        return redirect(back)
+    return form_page(request, f"متراژ {unit}", form, back=back)

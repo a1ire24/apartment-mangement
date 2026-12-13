@@ -4,7 +4,7 @@
 <section class="sheet narrow">
   <a href="{{ back }}">بازگشت به صندوق</a>
   <h1>بازپرداخت به {{ payment.payer }}</h1>
-  <p>قبض {{ payment.bill.get_utility_display }} · {{ payment.bill.start|solar }} تا {{ payment.bill.end|solar }}</p>
+  <p>قبض {{ payment.bill.category_name }} · {{ payment.bill.start|solar }} تا {{ payment.bill.end|solar }}</p>
   <p>پرداخت شخصی در {{ payment.paid_on|solar }} · {{ payment.amount|tomans }} تومان</p>
   <p>ماندهٔ طلب {{ payment.to_repay|tomans }} تومان</p>
   {% if payment.to_repay > 0 %}

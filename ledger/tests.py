@@ -121,7 +121,7 @@ class LedgerTest(TestCase):
         payload["amount"] = "۶٬۰۰۵"
         preview = self.client.post(url, payload)
         self.assertFalse(UtilityBill.objects.exists())
-        self.assertNotContains(preview, "نفرروز")
+        self.assertNotContains(preview, "<th>نفرروز</th>", html=True)
         payload.update(action="confirm", preview_token=preview.context["preview_token"])
         self.assertContains(self.client.post(url, {**payload, "amount":"6006"}), "دوباره بررسی کنید")
         self.assertFalse(UtilityBill.objects.exists())
@@ -423,3 +423,67 @@ class LedgerTest(TestCase):
         self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["opening"],original)
         self.assertEqual(UtilityBill.objects.count(),1)
         self.assertEqual(BillShare.objects.get().amount,6000000)
+
+    def test_configurable_expense_uses_reviewed_subset_and_mixed_split(self):
+        from .models import ExpenseType, UtilityBill
+
+        type_url = reverse("expense_types")+MEHR
+        self.assertRedirects(self.client.post(type_url, {"name":"نظافت راهرو"}), type_url)
+        category = ExpenseType.objects.get(name="نظافت راهرو")
+        excluded = Unit.objects.create(number=1, area=70)
+        included = Unit.objects.create(number=2)
+        self.client.post(reverse("unit_area", args=[included.pk])+MEHR, {"area":"50"})
+        self.client.post(reverse("unit_area", args=[self.unit.pk])+MEHR, {"area":"150"})
+        url = reverse("bill_add")+MEHR
+        payload = {"utility":f"type:{category.pk}", "participants":[included.pk, self.unit.pk],
+                   "start":"1405/07/01", "end":"1405/07/11", "amount":"100000",
+                   "method":"mixed", "percent_equal":30, "percent_area":70}
+        self.assertContains(self.client.post(url, {**payload,"percent_area":60}), "مجموع درصدهای")
+        preview = self.client.post(url, payload)
+        self.assertContains(preview, "جزئیات محاسبه و گرد کردن")
+        self.assertEqual([(r["unit"],r["share"]) for r in preview.context["preview"]],
+                         [(2,32500),(4,67500)])
+        self.assertFalse(UtilityBill.objects.exists())
+        confirm = {**payload,"action":"confirm","preview_token":preview.context["preview_token"]}
+        self.assertContains(self.client.post(url, {**confirm,"participants":[included.pk]}), "دوباره بررسی کنید")
+        self.assertFalse(UtilityBill.objects.exists())
+        self.assertRedirects(self.client.post(url, confirm), "/"+MEHR)
+        self.assertRedirects(self.client.post(url, confirm), "/"+MEHR)
+        bill = UtilityBill.objects.get()
+        self.assertEqual(bill.expense_type, category)
+        self.assertEqual(dict(bill.shares.values_list("unit_id","amount")), {included.pk:32500,self.unit.pk:67500})
+        self.assertFalse(bill.shares.filter(unit=excluded).exists())
+        self.assertContains(self.client.get("/"+MEHR), category.name)
+        self.client.post(reverse("unit_area", args=[included.pk])+MEHR, {"area":"100"})
+        self.assertEqual(bill.shares.get(unit=included).amount,32500)
+
+        edit = reverse("bill_edit", args=[bill.pk])+MEHR
+        self.assertEqual(self.client.get(edit).context["form"].initial["participants"], [included.pk,self.unit.pk])
+        updated = {**payload,"participants":[self.unit.pk],"method":"equal"}
+        preview = self.client.post(edit, updated)
+        self.assertRedirects(self.client.post(edit, {**updated,"action":"confirm",
+                             "preview_token":preview.context["preview_token"]}), "/"+MEHR)
+        self.assertEqual(list(bill.shares.values_list("unit_id","amount")), [(self.unit.pk,100000)])
+
+    def test_configurable_methods_use_correct_basis_and_whole_toman_rounding(self):
+        other = Unit.objects.create(number=1)
+        for unit, people, start in [(self.unit, 2, "1405/07/06"), (other, 1, "1405/07/01")]:
+            self.client.post(reverse("residence_add",args=[unit.pk]),
+                             {"people":people,"start":start,"end":""})
+        url = reverse("bill_add")+MEHR
+        common = {"utility":"gas", "participants":[other.pk,self.unit.pk], "amount":"1010",
+                  "start":"1405/07/01","end":"1405/07/11"}
+        cases = [
+            ({"method":"equal"}, [510,500]),
+            ({"method":"people"}, [340,670]),
+            ({"method":"occupant_days"}, [510,500]),
+            ({"method":"consumption", f"consumption_{other.pk}":"3",
+              f"consumption_{self.unit.pk}":"1"}, [760,250]),
+            ({"method":"manual", f"manual_{other.pk}":"260",
+              f"manual_{self.unit.pk}":"750"}, [260,750]),
+        ]
+        for fields, expected in cases:
+            with self.subTest(method=fields["method"]):
+                response = self.client.post(url, {**common, **fields})
+                self.assertEqual([row["share"] for row in response.context["preview"]], expected)
+        self.assertContains(self.client.post(url, {**common,"method":"equal","amount":"1011"}), "تومان صحیح")

@@ -3,7 +3,7 @@
 {% block content %}
 <section class="sheet narrow">
   <a href="{{ back }}">بازگشت به گزارش</a>
-  <h1>ابطال قبض {{ bill.get_utility_display }}</h1>
+  <h1>ابطال قبض {{ bill.category_name }}</h1>
   <p>{{ bill.start|solar }} تا {{ bill.end|solar }} · {{ bill.amount|tomans }} تومان</p>
   <p>با تأیید ابطال، سهم این قبض از ماندهٔ واحدها کم می‌شود و قبض با دلیل ابطال در سوابق می‌ماند.</p>
   <form method="post" class="fields">

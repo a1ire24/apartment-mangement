@@ -13,7 +13,7 @@ def bills_with_payments():
 def personal_payments():
     return BillPayment.objects.filter(source__in=[BillPayment.Source.MANAGER, BillPayment.Source.OWNER]).annotate(
         repaid=Sum("reimbursements__amount", default=0, output_field=BigIntegerField()),
-    ).annotate(to_repay=F("amount") - F("repaid")).select_related("bill", "owner")
+    ).annotate(to_repay=F("amount") - F("repaid")).select_related("bill__expense_type", "owner")
 
 
 def total(rows):
@@ -38,13 +38,13 @@ def cash_report(building, month):
     ]
     incoming = sum(row["amount"] for row in movements)
     outgoing = 0
-    for item in payments.filter(paid_on__gte=month).select_related("bill").order_by("pk"):
+    for item in payments.filter(paid_on__gte=month).select_related("bill__expense_type").order_by("pk"):
         outgoing += item.amount
         movements.append({"date": item.paid_on, "amount": -item.amount, "bill": item.bill,
                           "reference": item.reference})
 
     reimbursed = 0
-    for item in reimbursements.filter(paid_on__gte=month).select_related("payment__bill", "payment__owner").order_by("pk"):
+    for item in reimbursements.filter(paid_on__gte=month).select_related("payment__bill__expense_type", "payment__owner").order_by("pk"):
         reimbursed += item.amount
         movements.append({"date": item.paid_on, "amount": -item.amount, "bill": item.payment.bill,
                           "reimbursement": item, "reference": item.reference})

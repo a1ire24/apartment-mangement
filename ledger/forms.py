@@ -1,8 +1,9 @@
 import uuid
+from decimal import Decimal
 from django import forms
-from .allocation import allocate_bill
+from .allocation import METHODS, allocate_bill, allocate_expense
 from .dates import PersianDate
-from .models import Unit, UtilityBill, AccountPerson, BillPayment
+from .models import Unit, UtilityBill, AccountPerson, BillPayment, ExpenseType
 
 
 class Tomans(forms.DecimalField):
@@ -93,37 +94,143 @@ class BillRials(forms.RegexField):
 
     def clean(self, value):
         digits = super().clean(value).replace(",", "").replace("٬", "")
+        if not digits:
+            return None
         if len(digits) > 16:
             raise forms.ValidationError("حداکثر ۱۶ رقم وارد کنید.")
         return int(digits)
 
 
 class UtilityBillForm(forms.Form):
-    utility = forms.ChoiceField(label="نوع قبض", choices=UtilityBill._meta.get_field("utility").choices)
+    utility = forms.ChoiceField(label="نوع هزینه")
     start = PersianDate(label="شروع دوره")
     end = PersianDate(label="پایان دوره")
-    amount = BillRials(label="مبلغ کل قبض (ریال)")
+    amount = BillRials(label="مبلغ کل (ریال)")
+    participants = forms.ModelMultipleChoiceField(
+        label="واحدهای مشمول", queryset=Unit.objects.order_by("number"),
+        widget=forms.CheckboxSelectMultiple, required=False,
+    )
+    method = forms.ChoiceField(label="روش تقسیم", choices=[
+        ("auto", "پیش‌فرض نوع هزینه"), *METHODS.items(), ("mixed", "ترکیب درصدی"),
+    ], required=False)
 
-    def __init__(self, *args, units, ledger_start, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, *args, units, ledger_start, existing=None, **kwargs):
         self.units = units
         self.ledger_start = ledger_start
+        self.existing = existing
+        self.expense_types = {f"type:{item.pk}": item for item in ExpenseType.objects.order_by("name")}
+        super().__init__(*args, **kwargs)
+        self.fields["utility"].choices = [
+            *UtilityBill._meta.get_field("utility").choices,
+            *((key, item.name) for key, item in self.expense_types.items()),
+        ]
+        for method, label in METHODS.items():
+            self.fields[f"percent_{method}"] = forms.IntegerField(label=f"{label} (درصد)", min_value=0,
+                                                                 max_value=100, required=False)
+        for unit in units:
+            self.fields[f"consumption_{unit.pk}"] = forms.DecimalField(
+                label=f"مصرف {unit}", min_value=0, max_digits=12, decimal_places=3, required=False,
+            )
+            self.fields[f"manual_{unit.pk}"] = BillRials(label=f"سهم دستی {unit} (ریال)", required=False)
+
+    @property
+    def main_fields(self):
+        return [self[name] for name in ("utility", "start", "end", "amount", "participants", "method")]
+
+    @property
+    def percentage_fields(self):
+        return [self[f"percent_{method}"] for method in METHODS]
+
+    @property
+    def consumption_fields(self):
+        return [self[f"consumption_{unit.pk}"] for unit in self.units]
+
+    @property
+    def manual_fields(self):
+        return [self[f"manual_{unit.pk}"] for unit in self.units]
 
     def clean(self):
         data = super().clean()
         if self.errors:
             return data
-        if data["end"] <= data["start"] or data["end"] < self.ledger_start:
-            self.add_error("end", "پایان دوره باید در بازهٔ حساب‌های ساختمان و بعد از شروع دوره باشد.")
+        data["expense_type"] = self.expense_types.get(data["utility"])
+        if data["end"] < data["start"] or data["end"] < self.ledger_start:
+            self.add_error("end", "پایان دوره باید در بازهٔ حساب‌های ساختمان و در روز شروع یا بعد از آن باشد.")
         if data["amount"] == 0:
-            self.add_error("amount", "مبلغ قبض باید بیشتر از صفر باشد.")
-        if not self.errors:
+            self.add_error("amount", "مبلغ هزینه باید بیشتر از صفر باشد.")
+        if self.errors:
+            return data
+
+        method = data["method"]
+        if not method and not data["expense_type"]:
             try:
-                data["shares"], data["weights"] = allocate_bill(data["utility"], data["start"], data["end"],
-                                               data["amount"], [u.number for u in self.units], include_weights=True)
+                data["shares"], data["weights"] = allocate_bill(
+                    data["utility"], data["start"], data["end"], data["amount"],
+                    [unit.number for unit in self.units], include_weights=True,
+                )
             except ValueError as exc:
                 self.add_error(None, str(exc))
+            data["config"] = {}
+            return data
+
+        units = list(data["participants"])
+        if not units:
+            self.add_error("participants", "دست‌کم یک واحد مشمول را انتخاب کنید.")
+        if not method:
+            self.add_error("method", "روش تقسیم را انتخاب کنید.")
+        if data["amount"] % 10 and (not self.existing or self.existing.amount % 10 == 0):
+            self.add_error("amount", "مبلغ هزینه باید معادل تومان صحیح باشد.")
+        if self.errors:
+            return data
+        if method == "auto":
+            if data["expense_type"]:
+                self.add_error("method", "برای نوع هزینهٔ سفارشی، روش تقسیم را مشخص کنید.")
+                return data
+            percentages = {"occupant_days" if data["utility"] == "water" else "equal": 100}
+        elif method == "mixed":
+            percentages = {key: data[f"percent_{key}"] for key in METHODS if data[f"percent_{key}"]}
+            if sum(percentages.values()) != 100:
+                self.add_error(None, "مجموع درصدهای روش‌های تقسیم باید ۱۰۰ باشد.")
+                return data
+        else:
+            percentages = {method: 100}
+
+        values = {}
+        for key in ("consumption", "manual"):
+            values[key] = {unit.number: data[f"{key}_{unit.pk}"] for unit in units}
+            if key in percentages:
+                for unit in units:
+                    if values[key][unit.number] is None:
+                        self.add_error(f"{key}_{unit.pk}", "برای واحد مشمول مبلغ یا مقدار را وارد کنید. مقدار صفر مجاز است.")
+        if self.errors:
+            return data
+        try:
+            data["shares"], details, scale = allocate_expense(
+                units, data["start"], data["end"], data["amount"], percentages,
+                values["consumption"], values["manual"],
+            )
+        except ValueError as exc:
+            self.add_error(None, str(exc))
+            return data
+        data["weights"] = next((part["basis"] for part in details if part["method"] == "occupant_days"), {})
+        data["config"] = {"method": method, "percentages": percentages, "units": [unit.pk for unit in units],
+                          "details": details, "scale": scale}
         return data
+
+
+class ExpenseTypeForm(forms.Form):
+    name = forms.CharField(label="نام نوع هزینه", max_length=100)
+
+    def clean_name(self):
+        name = " ".join(self.cleaned_data["name"].split())
+        if name in dict(UtilityBill._meta.get_field("utility").choices).values() or ExpenseType.objects.filter(name__iexact=name).exists():
+            raise forms.ValidationError("این نوع هزینه از قبل وجود دارد.")
+        return name
+
+
+class UnitAreaForm(forms.Form):
+    area = forms.DecimalField(label="متراژ (متر مربع)", min_value=Decimal("0.01"),
+                              max_digits=10, decimal_places=2, required=False)
 
 
 class ResidenceForm(forms.Form):
