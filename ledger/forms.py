@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 from django import forms
-from .allocation import METHODS, allocate_bill, allocate_expense
+from .allocation import METHODS, allocate_expense
 from .dates import PersianDate
 from .models import Unit, UtilityBill, AccountPerson, BillPayment, ExpenseType
 
@@ -125,6 +125,8 @@ class UtilityBillForm(forms.Form):
             *UtilityBill._meta.get_field("utility").choices,
             *((key, item.name) for key, item in self.expense_types.items()),
         ]
+        if existing:
+            self.fields["reason"] = forms.CharField(label="دلیل اصلاح هزینه", max_length=500, required=False)
         for method, label in METHODS.items():
             self.fields[f"percent_{method}"] = forms.IntegerField(label=f"{label} (درصد)", min_value=0,
                                                                  max_value=100, required=False)
@@ -169,23 +171,15 @@ class UtilityBillForm(forms.Form):
             return data
 
         method = data["method"]
-        if self.allow_legacy and not method and not data["expense_type"]:
-            try:
-                data["shares"], data["weights"] = allocate_bill(
-                    data["utility"], data["start"], data["end"], data["amount"],
-                    [unit.number for unit in self.units], include_weights=True,
-                )
-            except ValueError as exc:
-                self.add_error(None, str(exc))
-            data["config"] = {}
-            return data
-
-        units = list(data["participants"])
+        legacy = self.allow_legacy and not method and not data["expense_type"]
+        if legacy:
+            method = "auto"
+        units = self.units if legacy else list(data["participants"])
         if not units:
             self.add_error("participants", "دست‌کم یک واحد مشمول را انتخاب کنید.")
         if not method:
             self.add_error("method", "روش تقسیم را انتخاب کنید.")
-        if data["amount"] % 10 and (not self.existing or self.existing.amount % 10 == 0):
+        if not legacy and data["amount"] % 10 and (not self.existing or self.existing.amount % 10 == 0):
             self.add_error("amount", "مبلغ هزینه باید معادل تومان صحیح باشد.")
         if self.errors:
             return data
@@ -214,14 +208,15 @@ class UtilityBillForm(forms.Form):
         try:
             data["shares"], details, scale = allocate_expense(
                 units, data["start"], data["end"], data["amount"], percentages,
-                values["consumption"], values["manual"],
+                values["consumption"], values["manual"], scale=1 if legacy else None,
             )
         except ValueError as exc:
             self.add_error(None, str(exc))
             return data
-        data["weights"] = next((part["basis"] for part in details if part["method"] == "occupant_days"), {})
+        occupant_basis = next((part["basis"] for part in details if part["method"] == "occupant_days"), {})
+        data["weights"] = {int(number): int(days) for number, days in occupant_basis.items()}
         data["config"] = {"method": method, "percentages": percentages, "units": [unit.pk for unit in units],
-                          "details": details, "scale": scale}
+                          "details": details, "scale": scale, "algorithm": "largest-remainder-v1"}
         return data
 
 

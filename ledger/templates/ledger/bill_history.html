@@ -1,0 +1,44 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}تاریخچهٔ هزینه{% endblock %}
+{% block content %}
+<a href="{{ back }}">بازگشت به سوابق هزینه‌ها</a>
+<h1>تاریخچهٔ هزینهٔ {{ bill.category_name }}</h1>
+{% for row in rows %}
+<section class="sheet">
+  <h2>نسخهٔ {{ row.revision.number|persian }} · {{ row.revision.get_kind_display }}</h2>
+  <p>{{ row.snapshot.category }} · {{ row.start }} تا {{ row.end }} · {{ row.snapshot.amount|tomans }} تومان</p>
+  {% if row.revision.recorded_at %}<p>تاریخ نسخه {{ row.revision.recorded_at|confirmed_day }}</p>{% endif %}
+  {% if row.revision.reason %}<p>دلیل {{ row.revision.reason }}</p>{% endif %}
+  {% if row.snapshot.voided %}<p>وضعیت باطل‌شده</p>{% endif %}
+  {% if row.revision.kind == "baseline" %}<p>آخرین اطلاعات موجود هنگام آغاز ثبت تاریخچه.</p>{% endif %}
+  <table>
+    <thead><tr><th>واحد</th><th>سهم (تومان)</th></tr></thead>
+    <tbody>{% for share in row.snapshot.shares %}<tr>
+      <th scope="row">واحد {{ share.number|persian }}</th><td data-label="سهم (تومان)">{{ share.amount|tomans }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% if row.details %}
+    <details>
+      <summary>روش تقسیم و ورودی‌های این نسخه</summary>
+      {% for method in row.details %}
+        <h3>{{ method.label }} · {{ method.percent|persian }}٪ · {{ method.amount|tomans }} تومان</h3>
+        <table>
+          <thead><tr><th>واحد</th><th>مبنای تقسیم</th><th>سهم روش (تومان)</th></tr></thead>
+          <tbody>{% for share in method.shares %}<tr>
+            <th scope="row">واحد {{ share.number|persian }}</th><td data-label="مبنای تقسیم">{{ share.basis|persian }}</td>
+            <td data-label="سهم روش (تومان)">{{ share.amount|tomans }}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+        {% if method.occupancies %}
+          <ul>{% for item in method.occupancies %}
+            <li>واحد {{ item.unit|persian }} · {{ item.people|persian }} نفر · {{ item.days|persian }} روز در محاسبه
+              · سکونت از {{ item.start }}{% if item.end %} تا {{ item.end }}{% endif %}
+            </li>
+          {% endfor %}</ul>
+        {% endif %}
+      {% endfor %}
+    </details>
+  {% else %}<p>جزئیات روش و ورودی‌های محاسبه برای این نسخه موجود نیست.</p>{% endif %}
+</section>
+{% empty %}<p>نسخه‌ای برای این هزینه ثبت نشده است.</p>{% endfor %}
+{% endblock %}

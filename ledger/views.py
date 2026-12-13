@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 from django import forms
@@ -12,8 +13,9 @@ from django.views.decorators.http import require_http_methods
 from .access import manager_only
 from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
 from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm, ExpenseTypeForm, UnitAreaForm
-from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType, ExpenseDraft
-from .allocation import METHODS, allocate_bill
+from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType, ExpenseDraft, ExpenseRevision
+from .allocation import METHODS
+from .expense_history import ensure_baseline, record_revision
 from .cash import bills_with_payments, cash_report, personal_payments
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
@@ -224,8 +226,7 @@ def bill_form(request, pk=None, draft_id=None):
             if part["method"] in {"consumption", "manual"}:
                 for unit in units:
                     initial[f"{part['method']}_{unit.pk}"] = part["basis"].get(str(unit.number))
-        original = [bill.pk, category, bill.start.isoformat(), bill.end.isoformat(), bill.amount, config,
-                    [list(share) for share in bill.shares.order_by("unit_id").values_list("unit_id", "amount")]]
+        original = [bill.pk, bill.revisions.values_list("number", flat=True).first() or 0]
 
     post = request.POST if request.method == "POST" else None
     draft_revision = draft.updated_at.isoformat() if draft else ""
@@ -256,7 +257,7 @@ def bill_form(request, pk=None, draft_id=None):
                   "expense_type": category}
         selected = [unit for unit in units if unit.number in data["shares"]]
         preview = [{"unit": unit.number, "share": data["shares"][unit.number],
-                    "weight": data["weights"].get(unit.number, data["weights"].get(str(unit.number), 0))}
+                    "weight": data["weights"].get(unit.number, 0)}
                    for unit in selected]
         details = [
             {**part, "label": METHODS[part["method"]],
@@ -281,10 +282,13 @@ def bill_form(request, pk=None, draft_id=None):
             elif not category and UtilityBill.objects.filter(**period, voided_at__isnull=True).exclude(pk=pk).exists():
                 form.add_error(None, "قبضی از همین نوع برای این دوره قبلاً ثبت شده است.")
                 preview = None
+            elif bill and not data["reason"]:
+                form.add_error("reason", "دلیل اصلاح هزینه را وارد کنید.")
             else:
                 affected_dates = [bill.end] if bill else []
                 values = {**period, "amount": data["amount"], "allocation_config": config}
                 if bill:
+                    ensure_baseline(bill)
                     for field, value in values.items():
                         setattr(bill, field, value)
                     bill.save(update_fields=list(values))
@@ -295,6 +299,8 @@ def bill_form(request, pk=None, draft_id=None):
                 BillShare.objects.bulk_create([
                     BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number]) for unit in selected
                 ], update_conflicts=True, unique_fields=["bill", "unit"], update_fields=["amount"])
+                kind = ExpenseRevision.Kind.EDITED if pk is not None else ExpenseRevision.Kind.CREATED
+                record_revision(bill, kind, data.get("reason", ""))
                 record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}")
                 if draft:
                     draft.finalized_bill = bill
@@ -302,7 +308,7 @@ def bill_form(request, pk=None, draft_id=None):
                 return redirect(home(data["end"]))
     return render(request, "ledger/bill_form.html", {
         "title": "اصلاح هزینه" if bill else "ادامهٔ پیش‌نویس هزینه" if draft else "ثبت هزینه یا قبض",
-        "draft": draft, "can_save_draft": bill is None, "draft_revision": draft_revision,
+        "bill": bill, "draft": draft, "can_save_draft": bill is None, "draft_revision": draft_revision,
         "draft_key": draft_key, "draft_conflict": draft_conflict, "form": form, "back": home(month), "preview": preview, "preview_token": token,
         "details": details, "scale": form.cleaned_data["config"].get("scale") if preview else None,
         "water": preview and bool(form.cleaned_data["weights"]) and
@@ -326,6 +332,35 @@ def bill_drafts(request):
 
 
 @manager_only
+def bill_history(request, pk):
+    month = selected_month(request, get_object_or_404(Building, pk=1))
+    bill = get_object_or_404(UtilityBill, pk=pk)
+    rows = []
+    for revision in bill.revisions.all():
+        snapshot = revision.snapshot
+        config = snapshot["allocation"]
+        details = [
+            {**part, "label": METHODS.get(part["method"], part["method"]),
+             "occupancies": [
+                 {**item, "start": date_label(date.fromisoformat(item["start"])),
+                  "end": date_label(date.fromisoformat(item["end"])) if item["end"] else ""}
+                 for item in part.get("occupancies", [])
+             ],
+             "shares": [
+                {"number": share["number"], "basis": part["basis"].get(str(share["number"])),
+                 "amount": part["shares"].get(str(share["number"]))}
+                for share in snapshot["shares"]
+            ]}
+            for part in config.get("details", [])
+        ]
+        rows.append({"revision": revision, "snapshot": snapshot, "details": details,
+                     "start": date_label(date.fromisoformat(snapshot["start"])),
+                     "end": date_label(date.fromisoformat(snapshot["end"]))})
+    return render(request, "ledger/bill_history.html", {"bill": bill, "rows": rows,
+                                                       "back": home(month) + "#bill-history"})
+
+
+@manager_only
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def bill_void(request, pk):
@@ -336,9 +371,11 @@ def bill_void(request, pk):
     form = ReasonForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
         if request.POST.get("action") == "confirm":
+            ensure_baseline(bill)
             bill.voided_at = timezone.now()
             bill.void_reason = form.cleaned_data["reason"]
             bill.save(update_fields=["voided_at", "void_reason"])
+            record_revision(bill, ExpenseRevision.Kind.VOIDED, bill.void_reason)
             record_bill_corrections([bill.end], f"ابطال قبض {fa(bill.pk)}")
             return redirect(back)
         form.add_error(None, "برای ابطال، دکمهٔ تأیید ابطال را بزنید.")
@@ -373,34 +410,11 @@ def residence_edit(request, unit_id, pk=None):
         elif overlaps.exists():
             form.add_error(None, "این بازه با دورهٔ دیگری از همین واحد هم‌پوشانی دارد.")
         else:
-            affected = Q(end__gt=start)
-            if end:
-                affected &= Q(start__lt=end)
-            if pk:
-                old = Q(end__gt=period.start)
-                if period.end:
-                    old &= Q(start__lt=period.end)
-                affected |= old
-            try:
-                with transaction.atomic():
-                    period.start, period.end, period.people = start, end, data["people"]
-                    period.save()
-                    affected_dates = []
-                    for bill in UtilityBill.objects.filter(affected, utility="water", voided_at__isnull=True, allocation_config={}):
-                        rows = list(bill.shares.select_related("unit"))
-                        shares = allocate_bill("water", bill.start, bill.end, bill.amount,
-                                               [row.unit.number for row in rows])
-                        for row in rows:
-                            row.amount = shares[row.unit.number]
-                        BillShare.objects.bulk_update(rows, ["amount"])
-                        affected_dates.append(bill.end)
-                    record_bill_corrections(affected_dates, f"اصلاح سکونت {unit}")
-            except ValueError as exc:
-                form.add_error(None, str(exc))
-            else:
-                return redirect("residents")
+            period.start, period.end, period.people = start, end, data["people"]
+            period.save()
+            return redirect("residents")
     return form_page(request, f"دورهٔ سکونت {unit}", form, back=reverse("residents"),
-                     note="روز پایان در محاسبه نمی‌آید. ذخیرهٔ تغییرات، سهم قبوض آب دوره‌های مرتبط را دوباره محاسبه می‌کند.")
+                     note="روز پایان در محاسبه نمی‌آید. برای تغییر سهم قبض نهایی، اصلاح هزینه را در سوابق قبوض ثبت کنید.")
 
 
 @manager_only

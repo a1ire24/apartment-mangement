@@ -82,6 +82,31 @@ class UtilityBill(models.Model):
         )]
 
 
+class ExpenseRevision(models.Model):
+    class Kind(models.TextChoices):
+        BASELINE = "baseline", "سابقهٔ اولیه"
+        CREATED = "created", "ثبت نهایی"
+        EDITED = "edited", "اصلاح هزینه"
+        VOIDED = "voided", "ابطال هزینه"
+
+    bill = models.ForeignKey(UtilityBill, on_delete=models.PROTECT, related_name="revisions")
+    number = models.PositiveIntegerField()
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    reason = models.TextField(blank=True)
+    recorded_at = models.DateTimeField(null=True)
+    snapshot = models.JSONField()
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["bill", "number"], name="unique_expense_revision"),
+            models.CheckConstraint(
+                condition=~models.Q(kind__in=["edited", "voided"], reason=""),
+                name="expense_revision_has_reason",
+            ),
+        ]
+
+
 class ExpenseDraft(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     values = models.JSONField(default=dict, blank=True)

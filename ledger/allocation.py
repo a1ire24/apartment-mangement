@@ -28,7 +28,7 @@ def distribute(amount, weights):
     return rounded
 
 
-def occupancy_weights(numbers, start, end, *, days):
+def occupancy_basis(numbers, start, end, *, days):
     weights = dict.fromkeys(numbers, 0)
     if start == end:
         end += timedelta(days=1)
@@ -37,29 +37,26 @@ def occupancy_weights(numbers, start, end, *, days):
     periods = Residence.objects.filter(unit__number__in=numbers, start__lt=end).filter(
         Q(end__isnull=True) | Q(end__gt=start)
     ).select_related("unit")
+    inputs = []
     for period in periods:
         duration = (min(end, period.end or end) - max(start, period.start)).days
         weights[period.unit.number] += period.people * duration
-    return weights
+        inputs.append({"unit": period.unit.number, "people": period.people, "days": duration,
+                       "start": period.start.isoformat(), "end": period.end.isoformat() if period.end else None})
+    return weights, inputs
 
 
-def allocate_bill(utility, start, end, amount, numbers, *, include_weights=False):
-    weights = occupancy_weights(numbers, start, end, days=True) if utility == "water" else dict.fromkeys(numbers, 1)
-    if not sum(weights.values()):
-        raise ValueError("در این دوره هیچ نفرروز سکونتی ثبت نشده است.")
-    shares = distribute(amount, weights)
-    return (shares, weights) if include_weights else shares
-
-
-def allocate_expense(units, start, end, amount, percentages, consumption, manual):
+def allocate_expense(units, start, end, amount, percentages, consumption, manual, *, scale=None):
     numbers = [unit.number for unit in units]
     # New allocations round to whole tomans whenever the total supports it.
-    scale = 10 if amount % 10 == 0 else 1
+    if scale is None:
+        scale = 10 if amount % 10 == 0 else 1
     component_amounts = distribute(amount // scale, percentages)
     shares = dict.fromkeys(numbers, 0)
     details = []
     for method, percent in percentages.items():
         budget = component_amounts[method] * scale
+        occupancies = None
         if method == "manual":
             weights = manual
             if sum(manual.values()) != budget or any(value % scale for value in manual.values()):
@@ -75,7 +72,7 @@ def allocate_expense(units, start, end, amount, percentages, consumption, manual
                     raise ValueError("متراژ همهٔ واحدهای مشمول را در بخش حساب واحدها ثبت کنید.")
                 weights = {unit.number: unit.area for unit in units}
             elif method in {"people", "occupant_days"}:
-                weights = occupancy_weights(numbers, start, end, days=method == "occupant_days")
+                weights, occupancies = occupancy_basis(numbers, start, end, days=method == "occupant_days")
             else:
                 weights = consumption
             if not sum(weights.values()):
@@ -84,7 +81,12 @@ def allocate_expense(units, start, end, amount, percentages, consumption, manual
 
         for number, value in allocated.items():
             shares[number] += value
-        details.append({"method": method, "percent": percent, "amount": budget,
-                        "basis": {str(number): str(weight) for number, weight in weights.items()},
-                        "shares": {str(number): value for number, value in allocated.items()}})
+        detail = {
+            "method": method, "percent": percent, "amount": budget,
+            "basis": {str(number): str(weight) for number, weight in weights.items()},
+            "shares": {str(number): value for number, value in allocated.items()},
+        }
+        if occupancies is not None:
+            detail["occupancies"] = occupancies
+        details.append(detail)
     return shares, details, scale

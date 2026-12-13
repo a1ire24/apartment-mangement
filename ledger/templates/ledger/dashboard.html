@@ -26,6 +26,7 @@
 <a class="action" href="{% url 'bill_edit' bill.pk %}?month={{ month }}">اصلاح قبض</a>
 <a class="action" href="{% url 'bill_void' bill.pk %}">ابطال قبض</a>
 {% endif %}
+<a class="action" href="{% url 'bill_history' bill.pk %}?month={{ month }}">تاریخچهٔ نسخه‌ها</a>
 <p>پرداخت‌شده {{ bill.paid_total|tomans }} تومان{% if not bill.voided_at %} · ماندهٔ پرداخت‌نشده {{ bill.outstanding|tomans }} تومان{% endif %}</p>
 <a class="action" href="{% url 'bill_payments' bill.pk %}?month={{ month }}">{% if bill.outstanding and not bill.voided_at %}ثبت پرداخت قبض{% else %}سوابق پرداخت{% endif %}</a></div>
 <div>{% for share in bill.shares.all %}<div>{{ share.unit }} · {{ share.amount|tomans }} تومان</div>{% endfor %}</div></article>{% endfor %}</details>{% endif %}</section>

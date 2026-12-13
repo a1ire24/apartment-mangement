@@ -24,6 +24,7 @@ urlpatterns = [
     path("bills/drafts/<uuid:draft_id>/", views.bill_form, name="bill_draft_edit"),
     path("bills/add/", views.bill_form, name="bill_add"),
     path("bills/<int:pk>/edit/", views.bill_form, name="bill_edit"),
+    path("bills/<int:pk>/history/", views.bill_history, name="bill_history"),
     path("bills/<int:pk>/void/", views.bill_void, name="bill_void"),
     path("settlement/", views.settle_month, name="settle_month"),
     path("cash/", views.cash_dashboard, name="cash_dashboard"),

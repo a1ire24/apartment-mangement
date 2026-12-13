@@ -134,8 +134,8 @@ class LedgerTest(TestCase):
         self.assertContains(self.client.post(url, payload), "قبلاً ثبت شده")
         self.assertEqual(BillShare.objects.count(), 4)
 
-    def test_water_reallocation_after_residence_edit(self):
-        from .models import BillShare
+    def test_water_shares_change_only_with_a_reasoned_revision(self):
+        from .models import BillShare, UtilityBill
         for number in range(1, 4):
             Unit.objects.create(number=number)
         units = list(Unit.objects.order_by("number"))
@@ -154,8 +154,27 @@ class LedgerTest(TestCase):
                          {"people":1, "start":"1405/07/01", "end":"1405/07/06"})
         self.client.post(reverse("residence_add", args=[unit.pk]),
                          {"people":2, "start":"1405/07/06", "end":""})
+        self.assertEqual(list(BillShare.objects.values_list("amount", flat=True)), [1125]*4)
+        bill = UtilityBill.objects.get()
+        edit = reverse("bill_edit", args=[bill.pk])+MEHR
+        preview = self.client.post(edit, payload)
+        confirmation = {**payload, "action":"confirm", "preview_token":preview.context["preview_token"]}
+        self.assertContains(self.client.post(edit, confirmation), "دلیل اصلاح هزینه را وارد کنید")
+        self.assertEqual(bill.revisions.count(), 1)
+        self.assertContains(self.client.post(edit, {**confirmation, "reason":"   "}), "دلیل اصلاح هزینه")
+        self.assertRedirects(self.client.post(edit, {**confirmation,"reason":"تغییر تاریخ سکونت"}), "/"+MEHR)
+        self.assertContains(self.client.post(edit, {**confirmation,"reason":"ارسال مجدد"}), "دوباره بررسی کنید")
+        first, second = bill.revisions.order_by("number")
+        self.assertEqual([share["amount"] for share in first.snapshot["shares"]], [1125]*4)
+        self.assertEqual(first.snapshot["allocation"]["details"][0]["basis"]["1"], "10")
+        self.assertEqual(first.snapshot["allocation"]["details"][0]["occupancies"][0]["people"], 1)
+        self.assertEqual(second.snapshot["allocation"]["details"][0]["basis"]["1"], "15")
+        self.assertEqual(second.reason, "تغییر تاریخ سکونت")
         self.assertEqual(list(BillShare.objects.order_by("unit__number").values_list("amount", flat=True)),
                          [1500, 1000, 1000, 1000])
+        history = self.client.get(reverse("bill_history",args=[bill.pk])+MEHR)
+        self.assertContains(history,"روش تقسیم و ورودی‌های این نسخه")
+        self.assertContains(history,second.reason)
 
     def test_bill_edit_moves_shares_only_after_confirmation(self):
         from .models import BillShare, UtilityBill
@@ -178,7 +197,7 @@ class LedgerTest(TestCase):
         self.assertEqual([row["weight"] for row in preview.context["preview"]], [10,20,30,40])
         bill.refresh_from_db()
         self.assertEqual((bill.utility,bill.amount),("gas",4000))
-        confirmed = self.client.post(url, {**payload, "action":"confirm",
+        confirmed = self.client.post(url, {**payload, "action":"confirm", "reason":"اصلاح دوره و نوع قبض",
                                           "preview_token":preview.context["preview_token"]}, follow=True)
         self.assertEqual([r["bills"] for r in confirmed.context["rows"]], ["۱۰۰","۲۰۰","۳۰۰","۴۰۰"])
         self.assertEqual([r["bills"] for r in self.client.get("/"+MEHR).context["rows"]], ["۰"]*4)
@@ -214,6 +233,11 @@ class LedgerTest(TestCase):
         self.assertEqual(bill.void_reason,"قبض اشتباه")
         self.assertIsNotNone(bill.voided_at)
         self.assertEqual(bill.shares.count(),4)
+        baseline, void_version = bill.revisions.order_by("number")
+        self.assertFalse(baseline.snapshot["voided"])
+        self.assertTrue(void_version.snapshot["voided"])
+        self.assertEqual(void_version.reason, "قبض اشتباه")
+        self.assertEqual(baseline.snapshot["shares"], void_version.snapshot["shares"])
         self.assertEqual(self.client.get(reverse("bill_edit", args=[bill.pk])).status_code,404)
         replacement = {"utility":"gas","start":"1405/07/01","end":"1405/07/11","amount":"2000"}
         add_url = reverse("bill_add")+MEHR
@@ -461,7 +485,7 @@ class LedgerTest(TestCase):
         self.assertEqual(self.client.get(edit).context["form"].initial["participants"], [included.pk,self.unit.pk])
         updated = {**payload,"participants":[self.unit.pk],"method":"equal"}
         preview = self.client.post(edit, updated)
-        self.assertRedirects(self.client.post(edit, {**updated,"action":"confirm",
+        self.assertRedirects(self.client.post(edit, {**updated,"action":"confirm","reason":"اصلاح واحدهای مشمول",
                              "preview_token":preview.context["preview_token"]}), "/"+MEHR)
         self.assertEqual(list(bill.shares.values_list("unit_id","amount")), [(self.unit.pk,100000)])
 
@@ -542,7 +566,7 @@ class LedgerTest(TestCase):
         edit = reverse("bill_edit", args=[bill.pk])+MEHR
         revised = {**complete,"amount":"20000",f"manual_{self.unit.pk}":"20000","action":"preview"}
         preview = self.client.post(edit, revised)
-        self.assertEqual(self.client.post(edit, {**revised,"action":"confirm",
+        self.assertEqual(self.client.post(edit, {**revised,"action":"confirm","reason":"اصلاح مبلغ",
                          "preview_token":preview.context["preview_token"]}).status_code,302)
         bill.refresh_from_db()
         self.assertEqual(bill.recorded_at, recorded_at)
