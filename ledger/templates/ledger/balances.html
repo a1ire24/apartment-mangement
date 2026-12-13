@@ -1,0 +1,26 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}بدهکاران و بستانکاران{% endblock %}
+{% block content %}
+<a href="{{ back }}">بازگشت به گزارش واحدها</a>
+<h1>بدهکاران و بستانکاران</h1>
+{% include 'ledger/report_range.html' %}
+{% if period %}
+<p>ماندهٔ حساب‌ها تا {{ period.last|solar }}</p>
+<div class="report-actions"><a href="?{{ range_query }}&amp;format=xlsx">دریافت Excel</a></div>
+{% for group in groups %}
+<section class="sheet">
+  <div class="section-title"><h2>{{ group.title }}</h2><strong>{{ group.total|tomans }} تومان</strong></div>
+  {% if group.rows %}
+  <table>
+    <thead><tr><th>حساب</th><th>واحد</th><th>مانده (تومان)</th></tr></thead>
+    <tbody>{% for row in group.rows %}<tr>
+      <th scope="row">{{ row.name }}{% if row.name != row.role %} · {{ row.role }}{% endif %}</th>
+      <td data-label="واحد"><a href="{% url 'unit_accounts' row.unit.pk %}?{{ range_query }}">{{ row.unit }}</a></td>
+      <td data-label="مانده (تومان)">{{ row.amount|tomans }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p>حسابی در این فهرست نیست.</p>{% endif %}
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

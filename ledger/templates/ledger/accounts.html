@@ -2,23 +2,71 @@
 {% block title %}حساب اشخاص {{ unit }}{% endblock %}
 {% block content %}
 <a href="{{ back }}">بازگشت به گزارش</a>
-<h1>حساب اشخاص {{ unit }} · {{ month_title }}</h1>
+<h1>حساب اشخاص {{ unit }}</h1>
+{% if unit.floor != None %}<p>طبقهٔ {{ unit.floor|persian }}</p>{% endif %}
+{% if unit.occupancy %}<p>{{ unit.get_occupancy_display }}</p>{% endif %}
+{% if unit.opening_note %}<p>توضیح ماندهٔ اولیه · {{ unit.opening_note }}</p>{% endif %}
+{% include 'ledger/report_range.html' %}
+{% if period %}
+<div class="report-actions">
+  <a href="{% url 'unit_statement' unit.pk %}?{{ range_query }}">صورتحساب واحد</a>
+  <a href="?{{ range_query }}&amp;format=xlsx">دریافت Excel</a>
+</div>
 <section class="sheet">
   <div class="section-title"><h2>گردش و ماندهٔ هر حساب</h2></div>
   {% if rows %}<table>
-    <thead><tr><th>حساب</th><th>ماندهٔ اول ماه</th><th>مطالبه یا تعدیل ماه</th><th>واریزی (تومان)</th><th>ماندهٔ پایان ماه</th></tr></thead>
+    <thead><tr><th>حساب</th><th>ماندهٔ آغاز بازه</th><th>مطالبه یا تعدیل</th><th>واریزی (تومان)</th><th>ماندهٔ پایان بازه</th></tr></thead>
     <tbody>{% for row in rows %}
       <tr><th scope="row">{% if row.person %}{{ row.person.name }} · {% endif %}{{ row.label }}</th>
-        <td data-label="ماندهٔ اول ماه">{{ row.opening }}</td><td data-label="مطالبه یا تعدیل ماه">{{ row.due }}</td>
-        <td data-label="واریزی (تومان)">{{ row.paid }}</td><td data-label="ماندهٔ پایان ماه">{{ row.closing }}</td></tr>
+        <td data-label="ماندهٔ آغاز بازه">{{ row.opening }}</td><td data-label="مطالبه یا تعدیل">{{ row.due }}</td>
+        <td data-label="واریزی (تومان)">{{ row.paid }}</td><td data-label="ماندهٔ پایان بازه">{{ row.closing }}</td></tr>
     {% endfor %}</tbody>
   </table>{% else %}<p>دورهٔ انتخاب‌شده گردش حساب ندارد.</p>{% endif %}
   {% if people %}<div class="section-title">
     <a href="{% url 'prorate_accounts' unit.pk %}?month={{ month }}">پیشنهاد تقسیم روزشمار</a>
-    <a href="{% url 'allocate_accounts' unit.pk %}?month={{ month }}">تعیین سهم اشخاص از هزینهٔ ماه</a>
+    <a href="{% url 'allocate_accounts' unit.pk %}?month={{ month }}">تعیین سهم اشخاص در {{ month_title }}</a>
     <a href="{% url 'allocate_opening' unit.pk %}?month={{ month }}">انتساب ماندهٔ اولیه</a>
   </div>{% endif %}
 </section>
+{% for row in rows %}
+  {% if row.movements %}
+  <section class="sheet">
+    <h2>گردش {% if row.person %}{{ row.person.name }}{% else %}حساب بدون انتساب{% endif %}</h2>
+    <table>
+      <thead><tr><th>تاریخ</th><th>رویداد</th><th>مبلغ (تومان)</th><th>مانده (تومان)</th></tr></thead>
+      <tbody>{% for move in row.movements %}<tr>
+        <td data-label="تاریخ">{{ move.entry.day|solar }}</td>
+        <th scope="row">{% if move.entry.deposit_id %}<a href="{% url 'deposit_edit' move.entry.deposit_id %}?month={{ month }}">{{ move.entry.label }}</a>{% else %}{{ move.entry.label }}{% endif %}</th>
+        <td data-label="مبلغ (تومان)">{{ move.entry.amount|signed_amount }}</td>
+        <td data-label="مانده (تومان)">{{ move.balance|signed_amount }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </section>
+  {% endif %}
+  {% if row.debts or row.credit %}
+  <section class="sheet">
+    <h2>ریز بدهی‌های {% if row.person %}{{ row.person.name }}{% else %}حساب بدون انتساب{% endif %}</h2>
+    <p>مانده تا {{ period.last|solar }}</p>
+    {% if row.credit %}<p>بستانکاری قابل انتقال {{ row.credit|tomans }} تومان</p>{% endif %}
+    {% if row.debts %}<table>
+      <thead><tr><th>ردیف بدهی</th><th>مبلغ (تومان)</th><th>تخصیص‌ها (تومان)</th><th>مانده (تومان)</th></tr></thead>
+      <tbody>{% for debt in row.debts %}
+        <tr><th scope="row">{{ debt.entry.label }} · {{ debt.entry.day|solar }}</th>
+          <td data-label="مبلغ (تومان)">{{ debt.entry.amount|tomans }}</td>
+          <td data-label="تخصیص‌ها (تومان)">
+            {% for allocation in debt.allocations %}
+              <div>{% if allocation.entry.deposit_id %}<a href="{% url 'deposit_edit' allocation.entry.deposit_id %}?month={{ month }}">واریز {{ allocation.entry.day|solar }}</a>{% else %}{{ allocation.entry.label }} · {{ allocation.entry.day|solar }}{% endif %}
+                · {{ allocation.amount|tomans }}</div>
+            {% empty %}—{% endfor %}
+          </td>
+          <td data-label="مانده (تومان)">{{ debt.remaining|tomans }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>{% endif %}
+  </section>
+  {% endif %}
+{% endfor %}
+{% endif %}
 <section class="sheet">
   <div class="section-title"><h2>مالک و ساکنان</h2><a href="{% url 'person_add' unit.pk %}?month={{ month }}">افزودن شخص</a></div>
   {% for person in people %}<article><div><strong>{{ person.name }} · {{ person.get_role_display }}</strong>

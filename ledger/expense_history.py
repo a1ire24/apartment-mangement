@@ -16,6 +16,7 @@ def expense_snapshot(bill):
         "end": bill.end.isoformat(),
         "amount": bill.amount,
         "source": bill.source,
+        "supplier": bill.supplier,
         "voided": bill.voided_at is not None,
         "allocation": bill.allocation_config,
         "shares": [

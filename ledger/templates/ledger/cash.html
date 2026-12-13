@@ -2,17 +2,16 @@
 {% block title %}صندوق ساختمان{% endblock %}
 {% block content %}
 <a href="{{ back }}">بازگشت به گزارش واحدها</a>
-<h1>صندوق ساختمان · {{ month_title }}</h1>
-<form class="period" method="get">
-  <label for="cash-month">ماه گزارش</label><input id="cash-month" name="month" dir="ltr" value="{{ month|persian }}" required>
-  <button class="secondary">نمایش</button>
-</form>
+<h1>صندوق ساختمان</h1>
+{% include 'ledger/report_range.html' %}
+{% if period %}
+<div class="report-actions"><a href="?{{ range_query }}&amp;format=xlsx">دریافت Excel</a></div>
 <div class="metrics">
-  <div class="metric"><span>ماندهٔ اول ماه</span><strong>{{ opening|signed_amount }} تومان</strong></div>
+  <div class="metric"><span>ماندهٔ آغاز بازه</span><strong>{{ opening|signed_amount }} تومان</strong></div>
   <div class="metric"><span>واریزی تأییدشدهٔ واحدها</span><strong>{{ incoming|tomans }} تومان</strong></div>
   <div class="metric"><span>پرداخت مستقیم قبوض</span><strong>{{ outgoing|tomans }} تومان</strong></div>
   <div class="metric"><span>بازپرداخت از صندوق</span><strong>{{ reimbursed|tomans }} تومان</strong></div>
-  <div class="metric"><span>ماندهٔ پایان ماه</span><strong>{{ closing|signed_amount }} تومان</strong></div>
+  <div class="metric"><span>ماندهٔ پایان بازه</span><strong>{{ closing|signed_amount }} تومان</strong></div>
 </div>
 <section class="sheet">
   <div class="section-title">
@@ -22,7 +21,7 @@
   {% if building.cash_opening is None %}
   <p>موجودی اولیه ثبت نشده است. ماندهٔ گزارش فعلاً از صفر محاسبه می‌شود.</p>
   {% else %}
-  <p>ابتدای {{ building.start|solar:True }} · {{ building.cash_opening|tomans }} تومان</p>
+  <p>ابتدای {{ building.start|solar }} · {{ building.cash_opening|tomans }} تومان</p>
   {% endif %}
 </section>
 <section class="sheet">
@@ -59,6 +58,7 @@
       </tr>
     {% endfor %}</tbody>
   </table>
-  {% else %}<p>در این ماه گردش صندوق ثبت نشده است.</p>{% endif %}
+  {% else %}<p>در این بازه گردش صندوق ثبت نشده است.</p>{% endif %}
 </section>
+{% endif %}
 {% endblock %}

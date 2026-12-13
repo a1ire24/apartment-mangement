@@ -1,0 +1,29 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}هزینه‌ها و بدهی تأمین‌کنندگان{% endblock %}
+{% block content %}
+<a href="{{ back }}">بازگشت به گزارش واحدها</a>
+<h1>هزینه‌ها و بدهی تأمین‌کنندگان</h1>
+{% include 'ledger/report_range.html' %}
+{% if period %}
+<div class="report-actions"><a href="?{{ range_query }}&amp;format=xlsx">دریافت Excel</a></div>
+<section class="sheet">
+  <div class="section-title"><h2>هزینه‌های {{ period.first|solar }} تا {{ period.last|solar }}</h2>
+    <strong>{{ total_expenses|tomans }} تومان</strong></div>
+  {% for name, amount in categories %}<article><strong>{{ name }}</strong><span>{{ amount|tomans }} تومان</span></article>
+  {% empty %}<p>هزینه‌ای در این بازه ثبت نشده است.</p>{% endfor %}
+  {% if expenses %}<div class="report-section">
+    {% include 'ledger/expense_report_rows.html' with rows=expenses %}
+  </div>{% endif %}
+</section>
+<section class="sheet">
+  <div class="section-title"><h2>بدهی تأمین‌کنندگان تا {{ period.last|solar }}</h2>
+    <strong>{{ total_payables|tomans }} تومان</strong></div>
+  <p>ماندهٔ قبوض باز از ابتدای حسابداری تا پایان بازه، با کسر پرداخت‌های انجام‌شده تا همان تاریخ.</p>
+  {% for name, amount in suppliers %}<article><strong>{{ name }}</strong><span>{{ amount|tomans }} تومان</span></article>
+  {% empty %}<p>قبض پرداخت‌نشده‌ای در این تاریخ وجود ندارد.</p>{% endfor %}
+  {% if payables %}<div class="report-section">
+    {% include 'ledger/expense_report_rows.html' with rows=payables %}
+  </div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

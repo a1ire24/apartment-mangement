@@ -7,19 +7,19 @@ from .person_accounts import obligations
 from .settlements import active_bill_shares, unit_totals
 
 
-def report(month):
+def report(month, start):
     end = following_month(month)
     charge = Charge.objects.filter(month=month).first()
-    paid = Deposit.objects.filter(void=False, confirmed__isnull=False)
+    paid = Deposit.objects.filter(void=False, confirmed__isnull=False, bank_date__gte=start)
     prior = unit_totals(paid.filter(bank_date__lt=month))
     current = unit_totals(paid.filter(bank_date__gte=month, bank_date__lt=end))
     active_shares = active_bill_shares()
     units = list(Unit.objects.order_by("number"))
     past_due, current_due = defaultdict(int), defaultdict(int)
-    for unit_id, posted, _, amount, _ in obligations(end, units):
-        bucket = past_due if posted < month else current_due
-        bucket[unit_id] += amount
-    month_bills = unit_totals(active_shares.filter(bill__end__gte=month, bill__end__lt=end))
+    for item in obligations(start, end, units):
+        bucket = past_due if item.day < month else current_due
+        bucket[item.unit_id] += item.amount
+    month_bills = unit_totals(active_shares.filter(bill__end__gte=max(start, month), bill__end__lt=end))
     lines = SettlementLine.objects.select_related("unit")
     settled = Settlement.objects.filter(month=month).exists()
     settled_lines = {line.unit_id: line for line in lines.filter(settlement__month=month)}

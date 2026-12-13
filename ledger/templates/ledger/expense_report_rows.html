@@ -1,0 +1,13 @@
+{% load ledger_display %}
+<table>
+  <thead><tr><th>هزینه</th><th>پایان دوره</th><th>تأمین‌کننده</th><th>مبلغ (تومان)</th>
+    <th>پرداخت تا پایان بازه (تومان)</th><th>مانده (تومان)</th></tr></thead>
+  <tbody>{% for row in rows %}<tr>
+    <th scope="row"><a href="{% url 'bill_history' row.bill.pk %}?month={{ month }}">{{ row.category }}</a></th>
+    <td data-label="پایان دوره">{{ row.bill.end|solar }}</td>
+    <td data-label="تأمین‌کننده">{{ row.supplier }}</td>
+    <td data-label="مبلغ (تومان)">{{ row.amount|tomans }}</td>
+    <td data-label="پرداخت تا پایان بازه (تومان)">{{ row.paid|tomans }}</td>
+    <td data-label="مانده (تومان)">{{ row.unpaid|tomans }}</td>
+  </tr>{% endfor %}</tbody>
+</table>

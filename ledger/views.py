@@ -11,26 +11,27 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from .access import manager_only
-from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
+from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money, month_start
 from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm, ExpenseTypeForm, UnitAreaForm
 from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType, ExpenseDraft, ExpenseRevision
 from .allocation import METHODS
 from .expense_history import ensure_baseline, record_revision, responsibility_snapshot
-from .cash import bills_with_payments, cash_report, personal_payments
+from .cash import bills_with_payments, personal_payments
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
 from .settlements import actual_costs, record_bill_corrections
 
 
 def selected_month(request, building):
+    first_month = month_start(building.start)
     raw = request.GET.get("month")
     if raw is None:
-        return max(building.start, current_month())
+        return max(first_month, current_month())
     try:
         month = PersianDate(month=True).clean(raw)
     except forms.ValidationError:
         raise Http404
-    if month < building.start:
+    if month < first_month:
         raise Http404
     return month
 
@@ -49,14 +50,14 @@ def dashboard(request):
     if not building:
         return redirect("start")
     month = selected_month(request,building)
-    charge, rows = report(month)
-    deposits = Deposit.objects.filter(bank_date__gte=month,bank_date__lt=following_month(month))
+    charge, rows = report(month, building.start)
+    deposits = Deposit.objects.filter(bank_date__gte=max(month, building.start), bank_date__lt=following_month(month))
     pending = deposits.filter(void=False, confirmed__isnull=True)
     total = pending.aggregate(s=Sum("amount"))["s"] or 0
     entries = pending if request.GET.get("pending") == "1" else deposits
     entries = entries.select_related("unit", "person").order_by("-bank_date","-id")
     return render(request,"ledger/dashboard.html",{"month":date_input(month,True), "month_title":date_label(month,True),
-        "rows":rows, "charge":charge,
+        "rows":rows, "charge":charge, "ledger_start":building.start,
         "settled":Settlement.objects.filter(month=month).exists(),
         "corrections":SettlementCorrection.objects.filter(month=month).select_related(
             "line__unit", "line__settlement").order_by("pk"), "count":fa(pending.count()), "total":money(total),
@@ -67,11 +68,13 @@ def dashboard(request):
 
 @manager_only
 def summary(request, pk):
-    month = selected_month(request,get_object_or_404(Building,pk=1))
-    _, rows = report(month)
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
+    _, rows = report(month, building.start)
     for row in rows:
         if row["unit"].pk == pk:
-            return JsonResponse({"text":statement(month,row,account_rows(row["unit"],month) if row["unit"].people.exists() else [])})
+            accounts = account_rows(row["unit"], month, building.start) if row["unit"].people.exists() else []
+            return JsonResponse({"text":statement(month, row, accounts)})
     raise Http404
 
 
@@ -81,11 +84,11 @@ def summary(request, pk):
 def start(request):
     if Building.objects.filter(pk=1).exists():
         return redirect("dashboard")
-    form = StartForm(request.POST or None, initial={"start":date_input(current_month(),True)})
+    form = StartForm(request.POST or None, initial={"start":date_input(current_month())})
     if request.method == "POST" and form.is_valid():
-        month = form.cleaned_data["start"]
-        Building.objects.create(pk=1,start=month)
-        return redirect(home(month))
+        day = form.cleaned_data["start"]
+        Building.objects.create(pk=1, start=day)
+        return redirect(home(day))
     return form_page(request,"شروع حساب‌های ساختمان", form)
 
 
@@ -99,23 +102,32 @@ def unit_form(request, pk=None):
     initial = {}
     if unit:
         initial = {"amount":Decimal(abs(unit.opening))/10,
-                   "state":"credit" if unit.opening<0 else "debt" if unit.opening else "settled"}
-    form = (EditOpening if unit else UnitForm)(request.POST or None, initial=initial)
+                   "state":"credit" if unit.opening<0 else "debt" if unit.opening else "settled",
+                   "opening_note":unit.opening_note, "floor":unit.floor, "occupancy":unit.occupancy}
+        form = EditOpening(request.POST or None, unit=unit, initial=initial)
+    else:
+        form = UnitForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        data = form.cleaned_data
+        values = {field:data[field] for field in ("opening_note", "floor", "occupancy")}
+        values["opening"] = form.signed()
         if unit:
-            Change.objects.create(subject=f"unit:{unit.pk}",before={"opening":unit.opening},
-                                  after={"opening":form.signed()},reason=form.cleaned_data["reason"])
-            unit.opening = form.signed()
-            unit.save()
+            before = {"opening":unit.opening, "opening_note":unit.opening_note}
+            after = {field:values[field] for field in before}
+            if before != after:
+                Change.objects.create(subject=f"unit:{unit.pk}", before=before, after=after, reason=data["reason"])
+            for field, value in values.items():
+                setattr(unit, field, value)
+            unit.save(update_fields=list(values))
             return redirect(home(month))
-        number = form.cleaned_data["number"]
+        number = data["number"]
         if Unit.objects.filter(number=number).exists():
             form.add_error("number","این واحد قبلاً ثبت شده است.")
         else:
-            Unit.objects.create(number=number,opening=form.signed())
+            Unit.objects.create(number=number, **values)
             return redirect(home(month))
-    return form_page(request, f"ماندهٔ اولیهٔ {unit}" if unit else "افزودن واحد", form, back=home(month),
-                     note="مانده تا ابتدای " + date_label(building.start,True))
+    return form_page(request, f"مشخصات و ماندهٔ اولیهٔ {unit}" if unit else "افزودن واحد", form, back=home(month),
+                     note="مانده در ابتدای " + date_label(building.start))
 
 
 @manager_only
@@ -161,7 +173,7 @@ def deposit_form(request, pk=None):
                     Q(end__isnull=True) | Q(end__gt=today)
                 ).order_by("-start", "-pk").first()
         if data["bank_date"] < building.start:
-            form.add_error("bank_date","این تاریخ پیش از ماه شروع حساب‌هاست.")
+            form.add_error("bank_date","این تاریخ پیش از تاریخ شروع حساب‌هاست.")
         elif deposit and (deposit.void or data["version"] != deposit.version):
             form.add_error(None,"این ردیف تغییر کرده است. به گزارش بازگردید و دوباره آن را باز کنید.")
         elif deposit:
@@ -219,7 +231,8 @@ def bill_form(request, pk=None, draft_id=None):
     if bill:
         config = bill.allocation_config
         category = f"type:{bill.expense_type_id}" if bill.expense_type_id else bill.utility
-        initial.update(utility=category, start=date_input(bill.start), end=date_input(bill.end), amount=bill.amount)
+        initial.update(utility=category, start=date_input(bill.start), end=date_input(bill.end),
+                       amount=bill.amount, supplier=bill.supplier)
         initial["method"] = config.get("method", "auto")
         initial["participants"] = config.get("units", initial["participants"])
         initial.update({f"responsible_{unit_id}": person_id for unit_id, person_id in
@@ -270,7 +283,7 @@ def bill_form(request, pk=None, draft_id=None):
             for part in config.get("details", [])
         ]
         snapshot = [data["utility"], data["start"].isoformat(), data["end"].isoformat(),
-                    data["amount"], [unit.pk for unit in selected], preview, config, original,
+                    data["amount"], data["supplier"], [unit.pk for unit in selected], preview, config, original,
                     [str(draft.pk), draft_revision] if draft else None]
         salt = "ledger.bill-preview"
         token = signing.dumps([snapshot, str(uuid4())], salt=salt)
@@ -290,7 +303,7 @@ def bill_form(request, pk=None, draft_id=None):
                 form.add_error("reason", "دلیل اصلاح هزینه را وارد کنید.")
             else:
                 affected_dates = [bill.end] if bill else []
-                values = {**period, "amount": data["amount"], "allocation_config": config}
+                values = {**period, "amount": data["amount"], "allocation_config": config, "supplier": data["supplier"]}
                 if bill:
                     ensure_baseline(bill)
                     for field, value in values.items():
@@ -308,7 +321,7 @@ def bill_form(request, pk=None, draft_id=None):
                    update_fields=["amount", "responsible_person"])
                 kind = ExpenseRevision.Kind.EDITED if pk is not None else ExpenseRevision.Kind.CREATED
                 record_revision(bill, kind, data.get("reason", ""))
-                record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}")
+                record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}", building.start)
                 if draft:
                     draft.finalized_bill = bill
                     draft.save(update_fields=["finalized_bill"])
@@ -383,7 +396,8 @@ def bill_void(request, pk):
             bill.void_reason = form.cleaned_data["reason"]
             bill.save(update_fields=["voided_at", "void_reason"])
             record_revision(bill, ExpenseRevision.Kind.VOIDED, bill.void_reason)
-            record_bill_corrections([bill.end], f"ابطال قبض {fa(bill.pk)}")
+            building = get_object_or_404(Building, pk=1)
+            record_bill_corrections([bill.end], f"ابطال قبض {fa(bill.pk)}", building.start)
             return redirect(back)
         form.add_error(None, "برای ابطال، دکمهٔ تأیید ابطال را بزنید.")
     return render(request, "ledger/bill_void.html", {"bill": bill, "form": form, "back": back})
@@ -428,13 +442,14 @@ def residence_edit(request, unit_id, pk=None):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def settle_month(request):
-    month = selected_month(request, get_object_or_404(Building, pk=1))
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
     if Settlement.objects.filter(month=month).exists():
         return redirect(home(month))
     charge = Charge.objects.filter(month=month).first()
     advance = charge.amount if charge else 0
     units = list(Unit.objects.order_by("number"))
-    actual, person_amounts = actual_costs(month)
+    actual, person_amounts = actual_costs(month, building.start)
     snapshot = [month.isoformat(), advance, [[u.pk, actual[u.pk], person_amounts[u.pk]] for u in units]]
     salt = "ledger.settlement"
     error = ""
@@ -462,17 +477,6 @@ def settle_month(request):
                   "adjustment": signed_money(actual[unit.pk] - advance),
                   "assigned": [(people[int(person_id)], money(amount))
                                for person_id, amount in person_amounts[unit.pk].items()]} for unit in units],
-    })
-
-
-@manager_only
-def unit_accounts(request, pk):
-    unit = get_object_or_404(Unit, pk=pk)
-    month = selected_month(request, get_object_or_404(Building, pk=1))
-    return render(request, "ledger/accounts.html", {
-        "unit": unit, "people": unit.people.order_by("role", "-start"),
-        "month": date_input(month, True), "month_title": date_label(month, True),
-        "rows": account_rows(unit, month), "back": home(month),
     })
 
 
@@ -546,22 +550,24 @@ def allocate_accounts(request, pk, opening=False):
 @transaction.atomic
 def prorate_accounts(request, pk):
     unit = get_object_or_404(Unit, pk=pk)
-    month = selected_month(request, get_object_or_404(Building, pk=1))
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
     back = accounts_url(unit, month)
     people = list(unit.people.order_by("role", "start", "pk"))
     if not people:
         return redirect(back)
     end = following_month(month)
-    total_days = (end - month).days
-    proposal = suggested_days(people, month, end)
+    period_start = max(building.start, month)
+    total_days = (end - period_start).days
+    proposal = suggested_days(people, period_start, end)
     rules = AccountAllocation.objects.filter(person__unit=unit, month=month)
     before = {str(rule.person_id): {"days": rule.days, "percent": rule.percent} for rule in rules}
     saved_days = {key: rule["days"] for key, rule in before.items() if rule["days"] is not None}
     initial = saved_days or {str(person.pk): proposal.get(person.pk, 0) for person in people}
     form = AllocationForm(request.POST if request.method == "POST" else None, people=people,
                           initial=initial, total=total_days, daily=True)
-    amount = sum(value - sum(assigned.values()) for _, posted, responsible, value, assigned in obligations(end, [unit])
-                 if posted == month and responsible == month)
+    amount = sum(item.amount - sum(item.assigned.values()) for item in obligations(building.start, end, [unit])
+                 if item.day >= period_start and item.responsibility_month == month)
     weights = {int(key): value for key, value in initial.items()}
     token = ""
     if request.method == "POST" and form.is_valid():
@@ -604,18 +610,6 @@ def cash_url(month):
 
 
 @manager_only
-def cash_dashboard(request):
-    building = get_object_or_404(Building, pk=1)
-    month = selected_month(request, building)
-    payables = list(personal_payments().filter(to_repay__gt=0).order_by("paid_on", "pk"))
-    return render(request, "ledger/cash.html", {
-        **cash_report(building, month), "month": date_input(month, True),
-        "month_title": date_label(month, True), "back": home(month), "building": building,
-        "payables": payables, "total_payables": sum(item.to_repay for item in payables),
-    })
-
-
-@manager_only
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def cash_opening(request):
@@ -633,7 +627,7 @@ def cash_opening(request):
             building.save(update_fields=["cash_opening"])
         return redirect(back)
     return form_page(request, "موجودی اولیهٔ صندوق", form, back=back,
-                     note=f"موجودی صندوق در ابتدای {date_label(building.start, True)} را پیش از واریزها و پرداخت‌ها وارد کنید.")
+                     note=f"موجودی صندوق در ابتدای {date_label(building.start)} را وارد کنید.")
 
 
 @manager_only

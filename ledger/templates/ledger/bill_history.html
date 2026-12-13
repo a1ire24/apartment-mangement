@@ -7,6 +7,7 @@
 <section class="sheet">
   <h2>نسخهٔ {{ row.revision.number|persian }} · {{ row.revision.get_kind_display }}</h2>
   <p>{{ row.snapshot.category }} · {{ row.start }} تا {{ row.end }} · {{ row.snapshot.amount|tomans }} تومان</p>
+  {% if row.snapshot.supplier %}<p>تأمین‌کننده {{ row.snapshot.supplier }}</p>{% endif %}
   {% if row.revision.recorded_at %}<p>تاریخ نسخه {{ row.revision.recorded_at|confirmed_day }}</p>{% endif %}
   {% if row.revision.reason %}<p>دلیل {{ row.revision.reason }}</p>{% endif %}
   {% if row.snapshot.voided %}<p>وضعیت باطل‌شده</p>{% endif %}

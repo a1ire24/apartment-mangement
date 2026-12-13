@@ -673,3 +673,211 @@ class LedgerTest(TestCase):
         history = self.client.get(reverse("bill_history", args=[bill.pk])+MEHR)
         self.assertContains(history, owner.name)
         self.assertContains(history, resident.name)
+
+    def test_receipts_pay_oldest_debt_in_the_same_account(self):
+        from .models import BillShare, Charge, UtilityBill
+
+        Charge.objects.all().delete()
+        start = jdatetime.date(1405, 7, 1).togregorian()
+        owner = self.unit.people.create(name="مالک", role="owner", start=start)
+        resident = self.unit.people.create(name="ساکن", role="resident", start=start)
+        self.client.post(reverse("allocate_opening", args=[self.unit.pk])+MEHR,
+                         {str(owner.pk):100, "reason":"ماندهٔ مالک"})
+        for utility, person, amount, end in [
+            ("gas", owner, 3000000, jdatetime.date(1405, 7, 10)),
+            ("electricity", resident, 4000000, jdatetime.date(1405, 7, 12)),
+            ("gas", owner, 2000000, jdatetime.date(1405, 8, 10)),
+        ]:
+            bill = UtilityBill.objects.create(utility=utility, amount=amount, start=start,
+                                              end=end.togregorian(), source="manual")
+            BillShare.objects.create(bill=bill, unit=self.unit, amount=amount, responsible_person=person)
+        receipt = self.add_deposit(unit=self.unit.pk, person=owner.pk, amount="4000000", bank_date="1405/07/05")
+        credit = self.add_deposit(unit=self.unit.pk, person=owner.pk, amount="4000000", bank_date="1405/08/05")
+        self.add_deposit(amount="9000000")
+        url = reverse("unit_accounts", args=[self.unit.pk])
+
+        def balances(response, person):
+            row = next(row for row in response.context["rows"] if row["person"] == person)
+            return [debt["remaining"] for debt in row["debts"]], row["credit"]
+
+        mehr = self.client.get(url+MEHR)
+        self.assertContains(mehr, reverse("deposit_edit", args=[receipt.pk]))
+        self.assertEqual(balances(mehr, owner), ([0, 1000000], 0))
+        self.assertEqual(balances(mehr, resident), ([4000000], 0))
+        aban = self.client.get(url+ABAN)
+        self.assertEqual(balances(aban, owner), ([0, 0, 0], 1000000))
+        self.assertEqual(balances(aban, resident), ([4000000], 0))
+        owner_row = next(row for row in aban.context["rows"] if row["person"] == owner)
+        self.assertEqual(
+            [[(allocation["entry"].deposit_id, allocation["amount"]) for allocation in debt["allocations"]]
+             for debt in owner_row["debts"]],
+            [[(receipt.pk, 2000000)], [(receipt.pk, 2000000), (credit.pk, 1000000)], [(credit.pk, 2000000)]],
+        )
+        self.assertEqual(self.update_deposit(receipt, action="void", reason="واریز تکراری").status_code, 302)
+        self.assertEqual(balances(self.client.get(url+MEHR), owner), ([2000000, 3000000], 0))
+        self.assertEqual(balances(self.client.get(url+ABAN), owner), ([0, 1000000, 2000000], 0))
+
+    def test_day_level_start_and_unit_opening_details(self):
+        from .models import Building
+
+        Building.objects.all().delete()
+        self.assertRedirects(self.client.post(reverse("start"), {"start":"۱۴۰۵/۰۷/۱۵"}), "/"+MEHR)
+        start = jdatetime.date(1405, 7, 15).togregorian()
+        self.assertEqual(Building.objects.get().start, start)
+        self.assertEqual(self.client.get("/?month=1405/06").status_code, 404)
+        self.assertContains(self.client.get("/"+MEHR), "۱۵ مهر ۱۴۰۵")
+
+        data = {"number":"7", "state":"debt", "amount":"12000", "opening_note":"مانده از دفتر قبلی",
+                "floor":"-1", "occupancy":"vacant"}
+        self.assertRedirects(self.client.post(reverse("unit_add")+MEHR, data), "/"+MEHR)
+        unit = Unit.objects.get(number=7)
+        self.assertEqual((unit.floor, unit.occupancy, unit.opening_note), (-1, "vacant", data["opening_note"]))
+        edit = reverse("unit_edit", args=[unit.pk])+MEHR
+        self.assertRedirects(self.client.post(edit, {**data, "floor":"0", "occupancy":"occupied"}), "/"+MEHR)
+        invalid = self.client.post(edit, {**data, "opening_note":"توضیح تازه"})
+        self.assertContains(invalid, "دلیل اصلاح ماندهٔ اولیه را وارد کنید.")
+        self.assertRedirects(self.client.post(edit, {**data, "floor":"0", "occupancy":"occupied",
+                             "opening_note":"توضیح تازه", "reason":"تطبیق دفتر"}), "/"+MEHR)
+        change = Change.objects.get(subject=f"unit:{unit.pk}")
+        self.assertEqual((change.before["opening_note"], change.after["opening_note"]),
+                         (data["opening_note"], "توضیح تازه"))
+        accounts = self.client.get(reverse("unit_accounts", args=[unit.pk])+MEHR)
+        self.assertContains(accounts, "توضیح تازه")
+        self.assertContains(accounts, "طبقهٔ ۰")
+        self.assertEqual(accounts.context["rows"][0]["debts"][0]["entry"].day, start)
+
+        early = self.client.post(reverse("deposit_add")+MEHR, {"key":str(uuid4()), "unit":unit.pk,
+                                 "amount":"1000", "bank_date":"1405/07/14"})
+        self.assertContains(early, "این تاریخ پیش از تاریخ شروع حساب‌هاست.")
+        self.add_deposit(unit=unit.pk, amount="1000", bank_date="1405/07/15")
+        bill = {"utility":"gas", "method":"equal", "amount":"1000", "start":"1405/07/01",
+                "participants":[unit.pk], "action":"preview"}
+        invalid = self.client.post(reverse("bill_add")+MEHR, {**bill, "end":"1405/07/14"})
+        self.assertIn("end", invalid.context["form"].errors)
+        valid = self.client.post(reverse("bill_add")+MEHR, {**bill, "end":"1405/07/15"})
+        self.assertEqual(valid.context["preview"][0]["share"], 1000)
+
+        unit.people.create(name="ساکن", role="resident", start=jdatetime.date(1405, 7, 1).togregorian())
+        proration = self.client.get(reverse("prorate_accounts", args=[unit.pk])+MEHR)
+        self.assertEqual(proration.context["days"], "۱۶")
+
+    def test_exact_report_range_carries_opening_and_includes_both_boundary_days(self):
+        from .models import BillPayment, BillShare, UtilityBill
+
+        def day(value):
+            return jdatetime.date(1405, 7, value).togregorian()
+
+        owner = self.unit.people.create(name="مالک گزارش", role="owner", start=day(1))
+        resident = self.unit.people.create(name="ساکن گزارش", role="resident", start=day(1))
+        self.client.post(reverse("allocate_accounts", args=[self.unit.pk])+MEHR,
+                         {str(owner.pk):100, "reason":"سهم مالک"})
+        for date_value, amount in [(5, 1000000), (10, 2000000), (20, 1000000), (21, 4000000)]:
+            self.add_deposit(bank_date=f"1405/07/{date_value:02}", amount=str(amount),
+                             unit=self.unit.pk, person=resident.pk)
+        bill = UtilityBill.objects.create(utility="gas", supplier="شرکت گاز", start=day(1), end=day(20),
+                                          amount=1500000, source="manual")
+        BillShare.objects.create(bill=bill, unit=self.unit, amount=bill.amount, responsible_person=owner)
+        BillPayment.objects.create(bill=bill, source="cash", paid_on=day(20), amount=bill.amount)
+        window = {"month":"1405/07", "from_date":"۱۴۰۵/۰۷/۱۰", "to_date":"۱۴۰۵/۰۷/۲۰"}
+        statement_url = reverse("unit_statement", args=[self.unit.pk])
+        report = self.client.get(statement_url, window)
+        self.assertContains(report, "چاپ")
+        self.assertContains(report, "شرکت گاز")
+        self.assertEqual((report.context["opening"], report.context["received"], report.context["closing"]),
+                         (6000000, 3000000, 3000000))
+        self.assertEqual([row["date"] for row in report.context["movements"]], [day(10), day(20)])
+        accounts = self.client.get(reverse("unit_accounts", args=[self.unit.pk]), window).context["rows"]
+        row = next(row for row in accounts if row["person"] == resident)
+        self.assertEqual([move["balance"] for move in row["movements"]], [-3000000, -4000000])
+        self.assertEqual(sum(row["closing_amount"] for row in accounts), report.context["closing"])
+        cash = self.client.get(reverse("cash_dashboard"), window).context
+        self.assertEqual((cash["opening"], cash["incoming"], cash["outgoing"], cash["closing"]),
+                         (1000000, 3000000, 1500000, 2500000))
+        groups = self.client.get(reverse("balance_report"), window).context["groups"]
+        self.assertEqual([row["name"] for row in groups[0]["rows"]], [owner.name, "بدون انتساب"])
+        self.assertEqual([(row["name"], row["amount"]) for row in groups[1]["rows"]], [(resident.name, 4000000)])
+        invalid = self.client.get(statement_url, {**window, "to_date":"1405/07/09"})
+        self.assertIn("to_date", invalid.context["range_form"].errors)
+        self.assertIsNone(invalid.context.get("period"))
+
+        settle = reverse("settle_month")+MEHR
+        preview = self.client.get(settle)
+        self.client.post(settle, {"action":"confirm", "preview_token":preview.context["preview_token"]})
+        midmonth = self.client.get(statement_url, window)
+        self.assertEqual(midmonth.context["closing"], 3000000)
+        month_end = self.client.get(statement_url+MEHR)
+        self.assertEqual(month_end.context["movements"][-1]["label"], "تعدیل تسویه")
+        self.assertEqual(month_end.context["closing"], -4500000)
+        spanning = self.client.get(statement_url, {**window, "from_date":"1405/07/30", "to_date":"1405/08/01"})
+        self.assertEqual((spanning.context["opening"], spanning.context["due"], spanning.context["closing"]),
+                         (-1000000, -3500000, -4500000))
+
+    def test_expense_report_totals_and_payables_use_the_selected_cutoff(self):
+        from .models import BillPayment, UtilityBill
+
+        def day(value):
+            return jdatetime.date(1405, 7, value).togregorian()
+
+        def create_bill(category, end, amount, supplier):
+            return UtilityBill.objects.create(utility=category, start=day(1), end=day(end), amount=amount,
+                                              supplier=supplier, source="manual")
+
+        previous = create_bill("gas", 2, 100000, "تأمین‌کننده الف")
+        in_range = create_bill("gas", 15, 200000, "تأمین‌کننده الف")
+        create_bill("water", 15, 50000, "")
+        create_bill("gas", 21, 300000, "تأمین‌کننده ب")
+        voided = create_bill("electricity", 10, 70000, "تأمین‌کننده ب")
+        self.client.post(reverse("bill_void", args=[voided.pk]), {"action":"confirm", "reason":"تکراری"})
+        BillPayment.objects.create(bill=previous, amount=30000, paid_on=day(20), source="manager")
+        BillPayment.objects.create(bill=previous, amount=70000, paid_on=day(21), source="cash")
+        BillPayment.objects.create(bill=in_range, amount=50000, paid_on=day(18), source="cash")
+
+        params = {"month":"1405/07", "from_date":"1405/07/10", "to_date":"1405/07/20"}
+        report = self.client.get(reverse("expense_report"), params)
+        self.assertContains(report, "تأمین‌کننده الف")
+        self.assertEqual(report.context["categories"], [("آب", 50000), ("گاز", 200000)])
+        self.assertEqual(report.context["total_expenses"], 250000)
+        self.assertEqual(dict(report.context["suppliers"]), {"تأمین‌کننده الف":220000, "ثبت نشده":50000})
+        self.assertEqual(report.context["total_payables"], 270000)
+        self.assertEqual([row["paid"] for row in report.context["payables"]], [30000, 50000, 0])
+
+    def test_report_downloads_are_private_and_exports_preserve_data_types(self):
+        from io import BytesIO
+        from xml.etree import ElementTree
+        from zipfile import ZipFile
+        from django.test import Client
+        from .models import UtilityBill
+
+        params = {"month":"1405/07", "from_date":"1405/07/01", "to_date":"1405/07/15"}
+        statement_url = reverse("unit_statement", args=[self.unit.pk])
+        expense_url = reverse("expense_report")
+        urls = [statement_url, expense_url, reverse("balance_report"), reverse("cash_dashboard"),
+                reverse("unit_accounts", args=[self.unit.pk])]
+        for url in urls:
+            self.assertEqual(Client().get(url, {**params, "format":"xlsx"}).status_code, 302)
+
+        payload = {"utility":"gas", "supplier":" =1+1 ", "amount":"12341",
+                   "start":"1405/07/01", "end":"1405/07/15"}
+        bill_url = reverse("bill_add")+MEHR
+        preview = self.client.post(bill_url, {**payload, "action":"preview"})
+        self.assertRedirects(self.client.post(bill_url, {**payload, "action":"confirm",
+                             "preview_token":preview.context["preview_token"]}), "/"+MEHR)
+        self.assertEqual(UtilityBill.objects.get().supplier, "=1+1")
+        namespaces = {"x":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        for url in urls:
+            response = self.client.get(url, {**params, "format":"xlsx"})
+            self.assertIn(".xlsx", response["Content-Disposition"])
+            with ZipFile(BytesIO(response.content)) as file:
+                sheet = ElementTree.fromstring(file.read("xl/worksheets/sheet1.xml"))
+                self.assertEqual(sheet.find(".//x:sheetView", namespaces).get("rightToLeft"), "1")
+                if url == expense_url:
+                    summary = sheet.find(".//x:c[@r='B5']/x:v", namespaces)
+                    self.assertEqual(summary.text, "1234.1")
+                    transactions = ElementTree.fromstring(file.read("xl/worksheets/sheet2.xml"))
+                    self.assertFalse(transactions.findall(".//x:f", namespaces))
+                    self.assertIn("=1+1", file.read("xl/sharedStrings.xml").decode())
+
+        pdf = self.client.get(statement_url, {**params, "format":"pdf"})
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn(".pdf", pdf["Content-Disposition"])
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))

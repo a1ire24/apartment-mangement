@@ -8,8 +8,15 @@ class Building(models.Model):
 
 
 class Unit(models.Model):
+    class Occupancy(models.TextChoices):
+        OCCUPIED = "occupied", "دارای ساکن"
+        VACANT = "vacant", "خالی"
+
     number = models.PositiveIntegerField(unique=True)
     opening = models.BigIntegerField(default=0)
+    opening_note = models.CharField(max_length=500, blank=True)
+    floor = models.SmallIntegerField(null=True, blank=True)
+    occupancy = models.CharField(max_length=8, choices=Occupancy.choices, blank=True)
     area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
 
     def __str__(self):
@@ -67,6 +74,7 @@ class UtilityBill(models.Model):
     end = models.DateField(db_index=True)
     amount = models.PositiveBigIntegerField()
     source = models.CharField(max_length=240)
+    supplier = models.CharField(max_length=160, blank=True)
     voided_at = models.DateTimeField(null=True, blank=True)
     void_reason = models.TextField(blank=True)
 

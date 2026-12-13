@@ -1,0 +1,116 @@
+{% load ledger_display %}<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>صورتحساب {{ unit }}</title>
+  <style>
+    @page { size: A4; margin: 15mm; @bottom-center { content: counter(page); color: #536562; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #162e2e; background: #f3f6f2;
+           font: 14px/1.65 Vazirmatn, "Noto Sans Arabic", "DejaVu Sans", sans-serif; }
+    main { max-width: 930px; margin: 22px auto; padding: 26px; background: #fff; }
+    h1 { font-size: 25px; margin: 0 0 3px; }
+    h2 { font-size: 16px; margin: 20px 0 5px; break-after: avoid; }
+    p { margin: 3px 0; color: #536562; }
+    a { color: #075b54; font-weight: bold; }
+    header.statement { border-bottom: 2px solid #18574e; padding-bottom: 9px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .totals { margin-top: 12px; }
+    th, td { padding: 5px 7px; border-bottom: 1px solid #d5e0dc; text-align: right;
+             vertical-align: top; overflow-wrap: anywhere; }
+    thead { background: #eaf1ed; }
+    tr { break-inside: avoid; }
+    small { display: block; color: #536562; }
+    .date { white-space: nowrap; }
+    .statement-controls { padding-bottom: 15px; }
+    .report-range, .report-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 14px; margin: 10px 0; }
+    .report-range label { display: block; }
+    .report-range input { width: 135px; text-align: center; }
+    button, input { padding: 3px 8px; font: inherit; }
+    .report-range button { margin-top: 23px; }
+    .errorlist { color: #96321e; padding-right: 20px; margin: 0; }
+    @media print {
+      body { background: #fff; font-size: 10pt; }
+      main { margin: 0; padding: 0; }
+      .statement-controls { display: none; }
+    }
+    @media screen and (max-width: 580px) {
+      main { margin: 0; padding: 15px; }
+      .table-scroll { overflow-x: auto; }
+      .table-scroll table { min-width: 420px; }
+    }
+  </style>
+</head>
+<body><main>
+  {% if not pdf %}
+  <div class="statement-controls">
+    <a href="{{ back }}">بازگشت به گزارش واحدها</a>
+    {% include 'ledger/report_range.html' %}
+    {% if period %}<div class="report-actions">
+      <a href="{% url 'unit_accounts' unit.pk %}?{{ range_query }}">گردش اشخاص</a>
+      <button type="button" onclick="window.print()">چاپ</button>
+      <a href="?{{ range_query }}&amp;format=pdf">دریافت PDF</a>
+      <a href="?{{ range_query }}&amp;format=xlsx">دریافت Excel</a>
+    </div>{% endif %}
+  </div>
+  {% endif %}
+  <header class="statement">
+    <h1>صورتحساب {{ unit }}</h1>
+    {% if period %}
+    <p>{{ period.first|solar }} تا {{ period.last|solar }} · تاریخ تهیه {{ prepared|solar }}</p>
+    {% endif %}
+  </header>
+  {% if period %}
+  <div class="table-scroll">
+    <table class="totals">
+      <thead><tr><th>ماندهٔ آغاز بازه</th><th>مطالبه یا تعدیل</th><th>واریز تأییدشده</th><th>ماندهٔ پایان بازه</th></tr></thead>
+      <tbody><tr><td>{{ opening|signed_amount }} تومان</td><td>{{ due|signed_amount }} تومان</td>
+        <td>{{ received|tomans }} تومان</td><td><strong>{{ closing|signed_amount }} تومان</strong></td></tr></tbody>
+    </table>
+  </div>
+  {% if accounts %}
+  <h2>ماندهٔ حساب‌ها</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>حساب</th><th>ماندهٔ آغاز</th><th>مطالبه یا تعدیل</th><th>واریز (تومان)</th><th>ماندهٔ پایان</th></tr></thead>
+      <tbody>{% for row in accounts %}<tr>
+        <th scope="row">{% if row.person %}{{ row.person.name }}<small>{{ row.label }}</small>{% else %}{{ row.label }}{% endif %}</th>
+        <td>{{ row.opening }}</td><td>{{ row.due }}</td><td>{{ row.paid }}</td><td>{{ row.closing }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% endif %}
+  <h2>گردش {{ unit }}</h2>
+  {% if movements %}
+  <div class="table-scroll"><table>
+    <thead><tr><th>تاریخ</th><th>رویداد</th><th>مبلغ (تومان)</th><th>مانده (تومان)</th></tr></thead>
+    <tbody>{% for row in movements %}<tr>
+      <td class="date">{{ row.date|solar }}</td><th scope="row">{{ row.label }}
+        {% if row.detail %}<small>{{ row.detail }}</small>{% endif %}
+        {% if row.reference %}<small>پیگیری {{ row.reference }}</small>{% endif %}</th>
+      <td>{{ row.amount|signed_amount }}</td><td>{{ row.balance|signed_amount }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>در این بازه گردش مالی ثبت نشده است.</p>{% endif %}
+  {% if shares %}
+  <h2>ریز سهم فعلی هزینه‌ها</h2>
+  <p>سهم‌ها بر اساس تاریخ پایان دورهٔ هزینه در این جدول آمده‌اند. اصلاحیهٔ دورهٔ بسته در گردش دورهٔ ثبت اصلاحیه درج می‌شود.</p>
+  <div class="table-scroll"><table>
+    <colgroup><col style="width: 25%"><col style="width: 18%"><col style="width: 39%"><col style="width: 18%"></colgroup>
+    <thead><tr><th>هزینه</th><th>پایان دوره</th><th>مبنای محاسبه و مسئول پرداخت</th><th>سهم (تومان)</th></tr></thead>
+    <tbody>{% for item in shares %}<tr>
+      <th scope="row">{{ item.share.bill.category_name }}{% if item.share.bill.supplier %}<small>{{ item.share.bill.supplier }}</small>{% endif %}</th>
+      <td class="date">{{ item.share.bill.end|solar }}</td>
+      <td>
+        {% for part in item.breakdown %}<div>{{ part.method }} · {{ part.percent|persian }}٪
+          {% if part.basis is not None %}· ورودی {{ part.basis|persian }}{% endif %}
+          · {{ part.amount|tomans }} تومان</div>
+        {% empty %}<div>سهم ثبت‌شده در سوابق</div>{% endfor %}
+        <small>{% if item.share.responsible_person %}{{ item.share.responsible_person.name }} ({{ item.share.responsible_person.get_role_display }}){% else %}طبق انتساب ماهانه{% endif %}</small>
+      </td><td>{{ item.share.amount|tomans }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% endif %}
+</main></body></html>

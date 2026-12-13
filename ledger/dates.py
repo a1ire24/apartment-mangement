@@ -39,8 +39,9 @@ def current_month():
 
 
 class PersianDate(forms.CharField):
-    def __init__(self, *, month=False, **kwargs):
+    def __init__(self, *, month=False, allow_month=False, **kwargs):
         self.month = month
+        self.allow_month = allow_month
         super().__init__(**kwargs)
         self.widget.attrs.update({"dir": "ltr", "placeholder": "۱۴۰۵/۰۷" if month else "۱۴۰۵/۰۷/۲۸"})
 
@@ -48,12 +49,16 @@ class PersianDate(forms.CharField):
         raw = super().clean(value).replace("-", "/")
         if not raw and not self.required:
             return None
-        pattern = r"\d{4}/\d{1,2}" if self.month else r"\d{4}/\d{1,2}/\d{1,2}"
+        pattern = r"\d{4}/\d{1,2}"
+        if self.allow_month:
+            pattern += r"(?:/\d{1,2})?"
+        elif not self.month:
+            pattern += r"/\d{1,2}"
         try:
             if not re.fullmatch(pattern, raw):
                 raise ValueError
             parts = list(map(int, raw.split("/")))
-            if self.month:
+            if len(parts) == 2:
                 parts.append(1)
             return jdatetime.date(*parts).togregorian()
         except (ValueError, OverflowError):

@@ -15,6 +15,9 @@ python manage.py migrate
 python manage.py test
 ```
 
+The PDF export uses Pango and an installed Persian-capable font. On Debian or Ubuntu, install
+`libpango-1.0-0`, `libpangoft2-1.0-0`, `libharfbuzz-subset0`, and `fonts-noto-core` on the application host.
+
 Set these environment variables in the process running the application:
 
 | Variable | Value |

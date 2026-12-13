@@ -1,0 +1,7 @@
+<form class="report-range" method="get">
+  <input type="hidden" name="month" value="{{ month }}">
+  {% for field in range_form %}
+  <div>{{ field.as_field_group }}</div>
+  {% endfor %}
+  <button class="secondary">نمایش بازه</button>
+</form>

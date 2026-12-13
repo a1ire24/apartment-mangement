@@ -12,8 +12,8 @@ def active_bill_shares():
     return BillShare.objects.filter(bill__voided_at__isnull=True)
 
 
-def actual_costs(month):
-    shares = active_bill_shares().filter(bill__end__gte=month, bill__end__lt=following_month(month))
+def actual_costs(month, start):
+    shares = active_bill_shares().filter(bill__end__gte=max(month, start), bill__end__lt=following_month(month))
     totals = defaultdict(int)
     person_amounts = defaultdict(dict)
     grouped = shares.values_list("unit_id", "responsible_person_id").annotate(total=Sum("amount"))
@@ -24,9 +24,9 @@ def actual_costs(month):
     return totals, person_amounts
 
 
-def record_bill_corrections(dates, reason):
+def record_bill_corrections(dates, reason, start):
     for settlement in Settlement.objects.filter(month__in={month_start(day) for day in dates}):
-        actual, person_amounts = actual_costs(settlement.month)
+        actual, person_amounts = actual_costs(settlement.month, start)
         posting_month = max(current_month(), following_month(settlement.month))
         while Settlement.objects.filter(month=posting_month).exists():
             posting_month = following_month(posting_month)

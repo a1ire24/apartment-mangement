@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 from django import forms
 from .allocation import METHODS, allocate_expense
@@ -18,12 +19,35 @@ class Tomans(forms.DecimalField):
 
 
 class StartForm(forms.Form):
-    start = PersianDate(month=True, label="ماه شروع حساب‌ها")
+    start = PersianDate(label="تاریخ شروع حساب‌ها", allow_month=True)
+
+
+class ReportRangeForm(forms.Form):
+    from_date = PersianDate(label="از تاریخ")
+    to_date = PersianDate(label="تا تاریخ")
+
+    def __init__(self, *args, ledger_start, **kwargs):
+        self.ledger_start = ledger_start
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        data = super().clean()
+        first, last = data.get("from_date"), data.get("to_date")
+        if first and first < self.ledger_start:
+            self.add_error("from_date", f"گزارش از {date_label(self.ledger_start)} در دسترس است.")
+        if last == date.max or (first and last and last < first):
+            self.add_error("to_date", "تاریخ پایان معتبر و برابر یا بعد از تاریخ شروع وارد کنید.")
+        return data
 
 
 class OpeningForm(forms.Form):
     state = forms.ChoiceField(label="وضعیت اول دوره", choices=[("settled","تسویه"),("debt","بدهکار"),("credit","بستانکار")])
     amount = Tomans(label="ماندهٔ اولیه (تومان)", initial=0)
+    opening_note = forms.CharField(label="توضیح ماندهٔ اولیه", max_length=500, required=False,
+                                   widget=forms.Textarea(attrs={"rows": 2}))
+    floor = forms.IntegerField(label="طبقه", min_value=-32768, max_value=32767, required=False)
+    occupancy = forms.ChoiceField(label="وضعیت سکونت", choices=[("", "ثبت نشده"), *Unit.Occupancy.choices],
+                                  required=False)
 
     def clean(self):
         data = super().clean()
@@ -37,15 +61,29 @@ class OpeningForm(forms.Form):
 
 class UnitForm(OpeningForm):
     number = forms.IntegerField(label="شمارهٔ واحد", min_value=1, max_value=999999)
-    field_order = ["number", "state", "amount"]
+    field_order = ["number", "floor", "occupancy", "state", "amount", "opening_note"]
 
 
 class ReasonForm(forms.Form):
     reason = forms.CharField(label="دلیل اصلاح یا ابطال", max_length=500)
 
 
-class EditOpening(OpeningForm, ReasonForm):
-    pass
+class EditOpening(OpeningForm):
+    reason = forms.CharField(label="دلیل اصلاح ماندهٔ اولیه", max_length=500, required=False)
+
+    def __init__(self, *args, unit, **kwargs):
+        self.unit = unit
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        data = super().clean()
+        for field in ("opening_note", "floor", "occupancy"):
+            if field not in self.data:
+                data[field] = getattr(self.unit, field)
+        if not self.errors and (self.signed(), data["opening_note"]) != (self.unit.opening, self.unit.opening_note):
+            if not data["reason"]:
+                self.add_error("reason", "دلیل اصلاح ماندهٔ اولیه را وارد کنید.")
+        return data
 
 
 class ChargeForm(forms.Form):
@@ -106,6 +144,7 @@ class UtilityBillForm(forms.Form):
     start = PersianDate(label="شروع دوره")
     end = PersianDate(label="پایان دوره")
     amount = BillRials(label="مبلغ کل (ریال)")
+    supplier = forms.CharField(label="تأمین‌کننده", max_length=160, required=False)
     participants = forms.ModelMultipleChoiceField(
         label="واحدهای مشمول", queryset=Unit.objects.order_by("number"),
         widget=forms.CheckboxSelectMultiple, required=False,
@@ -158,7 +197,7 @@ class UtilityBillForm(forms.Form):
 
     @property
     def main_fields(self):
-        return [self[name] for name in ("utility", "start", "end", "amount", "participants", "method")]
+        return [self[name] for name in ("utility", "start", "end", "amount", "supplier", "participants", "method")]
 
     @property
     def percentage_fields(self):
@@ -181,6 +220,8 @@ class UtilityBillForm(forms.Form):
         if self.errors:
             return data
         data["expense_type"] = self.expense_types.get(data["utility"])
+        supplier = self.existing.supplier if self.existing and "supplier" not in self.data else data["supplier"]
+        data["supplier"] = " ".join(supplier.split())
         if data["end"] < data["start"] or data["end"] < self.ledger_start:
             self.add_error("end", "پایان دوره باید در بازهٔ حساب‌های ساختمان و در روز شروع یا بعد از آن باشد.")
         if data["amount"] == 0:

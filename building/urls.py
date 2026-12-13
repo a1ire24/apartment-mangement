@@ -1,5 +1,5 @@
 from django.urls import path
-from ledger import views, access
+from ledger import views, access, report_views
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
@@ -9,10 +9,13 @@ urlpatterns = [
     path("units/add/", views.unit_form, name="unit_add"),
     path("units/<int:pk>/opening/", views.unit_form, name="unit_edit"),
     path("units/<int:pk>/statement/", views.summary, name="summary"),
+    path("reports/units/<int:pk>/", report_views.unit_statement, name="unit_statement"),
+    path("reports/balances/", report_views.balances, name="balance_report"),
+    path("reports/expenses/", report_views.expenses, name="expense_report"),
     path("residents/", views.residents, name="residents"),
     path("residents/<int:unit_id>/add/", views.residence_edit, name="residence_add"),
     path("residents/<int:unit_id>/<int:pk>/", views.residence_edit, name="residence_edit"),
-    path("units/<int:pk>/accounts/", views.unit_accounts, name="unit_accounts"),
+    path("units/<int:pk>/accounts/", report_views.unit_accounts, name="unit_accounts"),
     path("units/<int:unit_id>/people/add/", views.person_form, name="person_add"),
     path("units/<int:unit_id>/people/<int:pk>/edit/", views.person_form, name="person_edit"),
     path("units/<int:pk>/accounts/prorate/", views.prorate_accounts, name="prorate_accounts"),
@@ -27,7 +30,7 @@ urlpatterns = [
     path("bills/<int:pk>/history/", views.bill_history, name="bill_history"),
     path("bills/<int:pk>/void/", views.bill_void, name="bill_void"),
     path("settlement/", views.settle_month, name="settle_month"),
-    path("cash/", views.cash_dashboard, name="cash_dashboard"),
+    path("cash/", report_views.cash_dashboard, name="cash_dashboard"),
     path("cash/opening/", views.cash_opening, name="cash_opening"),
     path("bills/<int:pk>/payments/", views.bill_payments, name="bill_payments"),
     path("cash/reimburse/<int:pk>/", views.reimburse_bill, name="reimburse_bill"),
