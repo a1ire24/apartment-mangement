@@ -1,0 +1,8 @@
+{% extends 'ledger/base.html' %}
+{% block title %}{{ title }} | حساب ساختمان{% endblock %}
+{% block content %}<section class="sheet narrow">
+{% if back %}<a href="{{ back }}">بازگشت به گزارش</a>{% endif %}
+<h1>{{ title }}</h1>{% if note %}<p>{{ note }}</p>{% endif %}
+<form method="post" class="fields">{% csrf_token %}{{ form.as_div }}
+<button>ذخیره</button>{% if edit %}<button name="action" value="void" class="danger">ابطال واریز با ثبت دلیل</button>{% endif %}
+</form></section>{% endblock %}

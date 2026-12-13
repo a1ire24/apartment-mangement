@@ -1,0 +1,4 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block content %}<a href="{% url 'dashboard' %}">بازگشت به گزارش</a><h1>مدیریت ساکنان</h1>
+{% for unit in units %}<section class="sheet"><div class="section-title"><h2>{{ unit }}</h2><a href="{% url 'residence_add' unit.pk %}">افزودن دورهٔ سکونت</a></div>
+{% for period in unit.residences.all %}<article><div><strong>{{ period.people|persian }} نفر</strong><p>{{ period.start|solar }} تا {% if period.end %}{{ period.end|solar }}{% else %}امروز{% endif %}</p></div><a href="{% url 'residence_edit' unit.pk period.pk %}">اصلاح دوره</a></article>{% empty %}<p>دوره‌ای ثبت نشده است.</p>{% endfor %}</section>{% endfor %}{% endblock %}

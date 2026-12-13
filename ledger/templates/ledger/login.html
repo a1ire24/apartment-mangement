@@ -1,0 +1,13 @@
+{% extends 'ledger/base.html' %}
+{% block content %}<section class="sheet narrow"><h1>ورود مدیر ساختمان</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="fields">{% csrf_token %}
+<label for="username">نام کاربری</label><input id="username" name="username" dir="ltr" autocomplete="username" required>
+<label for="password">رمز عبور</label><input id="password" type="password" name="password" dir="ltr" autocomplete="current-password" required>
+<button name="action" value="password">ورود با رمز عبور</button></form>
+{% if sms_enabled %}<hr>{% if waiting %}<form method="post" class="fields">{% csrf_token %}
+<label for="code">کد شش‌رقمی پیامک</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus>
+<button name="action" value="verify">ورود به حساب</button></form><hr>{% endif %}
+<form method="post" class="fields">{% csrf_token %}
+<label for="phone">شمارهٔ موبایل مدیر</label><input id="phone" name="phone" type="tel" dir="ltr" autocomplete="tel-national" maxlength="11" required>
+<button name="action" value="send">{% if waiting %}ارسال مجدد کد{% else %}دریافت کد پیامکی{% endif %}</button></form>{% endif %}</section>{% endblock %}

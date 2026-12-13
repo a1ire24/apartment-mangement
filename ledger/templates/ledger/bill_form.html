@@ -1,0 +1,29 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}{{ title }} | حساب ساختمان{% endblock %}
+{% block content %}
+<section class="sheet narrow">
+  <a href="{{ back }}">بازگشت به گزارش</a>
+  <h1>{{ title }}</h1>
+  <form method="post" class="fields">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button name="action" value="preview">محاسبه و پیش‌نمایش سهم‌ها</button>
+    {% if preview %}
+      <h2>سهم محاسبه‌شدهٔ واحدها</h2>
+      <table>
+        <thead><tr><th>واحد</th>{% if water %}<th>نفرروز</th>{% endif %}<th>سهم (ریال)</th></tr></thead>
+        <tbody>
+          {% for row in preview %}
+            <tr><th scope="row">واحد {{ row.unit|persian }}</th>
+              {% if water %}<td data-label="نفرروز">{{ row.weight|persian }}</td>{% endif %}
+              <td data-label="سهم (ریال)">{{ row.share|persian }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <input type="hidden" name="preview_token" value="{{ preview_token }}">
+      <button name="action" value="confirm">تأیید و ذخیرهٔ قبض</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,187 @@
+from datetime import datetime
+from unittest.mock import patch
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+import jdatetime
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from .models import Change, Deposit, Unit
+
+MEHR = "?month=1405/07"
+ABAN = "?month=1405/08"
+PHONE = "09120000000"
+
+
+@override_settings(MANAGER_PHONE=PHONE)
+class LedgerTest(TestCase):
+    def sign_in(self):
+        with patch("ledger.access.send_code") as gateway:
+            self.client.post("/login/", {"phone": PHONE})
+            phone, code = gateway.call_args.args
+            self.assertEqual(phone, PHONE)
+            self.assertRedirects(self.client.post("/login/", {"action":"verify","code":code}),
+                                 "/", fetch_redirect_response=False)
+        return code
+
+    def setUp(self):
+        self.sign_in()
+        self.client.post("/start/", {"start":"۱۴۰۵/۰۷"})
+        self.client.post("/units/add/"+MEHR, {"number":"۴","amount":"۲۰۰۰۰۰","state":"debt"})
+        self.unit = Unit.objects.get(number=4)
+        self.client.post("/charge/"+MEHR, {"amount":"۵۰۰۰۰۰"})
+
+    def add_deposit(self, **overrides):
+        payload = {"key":str(uuid4()), "bank_date":"۱۴۰۵/۰۷/۲۸","amount":"۸٬۰۰۰٬۰۰۰"}
+        payload.update(overrides)
+        self.assertEqual(self.client.post("/deposits/add/"+MEHR, payload).status_code,302)
+        return Deposit.objects.get(key=payload["key"])
+
+    def update_deposit(self, deposit, **changes):
+        deposit.refresh_from_db()
+        data = {"version":deposit.version, "bank_date":"1405/07/28","amount":deposit.amount,
+                "reference":deposit.reference,"unit":self.unit.pk}
+        data.update(changes)
+        return self.client.post(reverse("deposit_edit",args=[deposit.pk])+MEHR,data)
+
+    def test_unit_four(self):
+        deposit = self.add_deposit()
+        pending = self.client.get("/"+MEHR+"&pending=1")
+        self.assertContains(pending, "۷۰۰٬۰۰۰ تومان بدهکار")
+        self.assertEqual((pending.context["count"],pending.context["total"]),("۱","۸۰۰٬۰۰۰"))
+        self.assertEqual(list(pending.context["entries"]),[deposit])
+
+        day = jdatetime.date(1405,8,2).togregorian()
+        instant = datetime(day.year,day.month,day.day,12,tzinfo=ZoneInfo("Asia/Tehran"))
+        with patch("django.utils.timezone.now", return_value=instant):
+            self.assertEqual(self.update_deposit(deposit).status_code,302)
+            deposit.refresh_from_db()
+            self.assertEqual(deposit.bank_date,jdatetime.date(1405,7,28).togregorian())
+            self.assertEqual(deposit.confirmed,instant)
+            self.assertEqual(Deposit.objects.count(),1)
+            mehr = self.client.get("/"+MEHR)
+            self.assertEqual(mehr.context["count"],"۰")
+            self.assertContains(mehr,"۱۰۰٬۰۰۰ تومان بستانکار")
+            text = self.client.get(reverse("summary",args=[self.unit.pk])+MEHR).json()["text"]
+            self.assertEqual(text,"\n".join([
+                "خلاصه‌حساب واحد ۴ — مهر ۱۴۰۵","ماندهٔ اول ماه: ۲۰۰٬۰۰۰ تومان بدهکار",
+                "شارژ ماه: ۵۰۰٬۰۰۰ تومان","واریزی تأییدشده: ۸۰۰٬۰۰۰ تومان",
+                "ماندهٔ پایان ماه: ۱۰۰٬۰۰۰ تومان بستانکار","تاریخ تهیه: ۲ آبان ۱۴۰۵"]))
+            aban = self.client.get("/"+ABAN).context["rows"][0]
+            self.assertEqual((aban["opening"],aban["paid"]),("۱۰۰٬۰۰۰ تومان بستانکار","۰"))
+
+    def test_corrections_and_void(self):
+        self.client.post("/units/add/"+MEHR, {"number":5,"amount":0,"state":"settled"})
+        other = Unit.objects.get(number=5)
+        entry = self.add_deposit(unit=self.unit.pk)
+        self.assertContains(self.update_deposit(entry,unit=other.pk),"دلیل تغییر را وارد کنید")
+        response = self.update_deposit(entry,unit=other.pk,bank_date="1405/08/01",amount=1005,reason="اصلاح فیش")
+        self.assertEqual(response.status_code,302)
+        rows = self.client.get("/"+ABAN).context["rows"]
+        self.assertEqual(rows[0]["opening"],"۷۰۰٬۰۰۰ تومان بدهکار")
+        self.assertEqual(rows[1]["paid"],"۱۰۰٫۵")
+        self.assertEqual(Change.objects.get().before["unit"],self.unit.pk)
+        self.update_deposit(entry,action="void",reason="تکراری")
+        self.assertEqual(self.client.get("/"+ABAN).context["rows"][1]["paid"],"۰")
+        self.client.post(reverse("unit_edit",args=[self.unit.pk])+MEHR,
+                         {"amount":"50","state":"credit","reason":"اصلاح مانده"})
+        for _ in range(2):
+            self.client.post("/charge/"+MEHR,{"amount":"100"})
+        self.assertEqual(self.client.get("/"+ABAN).context["rows"][0]["opening"],"۵۰ تومان بدهکار")
+
+    def test_retry_and_invalid_date(self):
+        key = str(uuid4())
+        self.add_deposit(key=key)
+        self.add_deposit(key=key)
+        self.assertEqual(Deposit.objects.count(),1)
+        response = self.client.post("/deposits/add/"+MEHR,{"key":str(uuid4()),
+                                    "bank_date":"۱۴۰۵/۰۷/۳۱","amount":"1000"})
+        self.assertContains(response,"تاریخ شمسی معتبر وارد کنید")
+        self.assertEqual(Deposit.objects.count(),1)
+
+    def test_private_access(self):
+        self.client.post("/logout/")
+        for url in ["/","/deposits/add/","/charge/","/units/add/",reverse("summary",args=[self.unit.pk])]:
+            self.assertRedirects(self.client.get(url),"/login/")
+        with patch("ledger.access.send_code") as gateway:
+            self.client.post("/login/",{"phone":"09121111111"})
+            gateway.assert_not_called()
+        self.client.post("/login/",{"action":"verify","code":"000000"})
+        self.assertRedirects(self.client.get("/"),"/login/")
+
+    def test_bill_entry_and_balances(self):
+        from .models import UtilityBill, BillShare
+        from .dates import balance, money
+        for number in range(1, 4):
+            Unit.objects.create(number=number)
+        url = reverse("bill_add") + MEHR
+        self.assertContains(self.client.get("/"+MEHR), url)
+        units = list(Unit.objects.order_by("number"))
+        shares = [1502, 1501, 1501, 1501]
+        payload = {"utility":"gas", "start":"۱۴۰۵/۰۶/۲۰", "end":"۱۴۰۵/۰۷/۲۰", "amount":"۶٬۰۰۴"}
+        payload["amount"] = "۶٬۰۰۵"
+        preview = self.client.post(url, payload)
+        self.assertFalse(UtilityBill.objects.exists())
+        self.assertNotContains(preview, "نفرروز")
+        payload.update(action="confirm", preview_token=preview.context["preview_token"])
+        self.assertContains(self.client.post(url, {**payload, "amount":"6006"}), "دوباره بررسی کنید")
+        self.assertFalse(UtilityBill.objects.exists())
+        saved = self.client.post(url, payload, follow=True)
+        for row, share, unit in zip(saved.context["rows"], shares, units):
+            self.assertEqual(row["bills"], money(share))
+            self.assertEqual(row["closing"], balance(unit.opening + 5000000 + share))
+        next_rows = self.client.get("/"+ABAN).context["rows"]
+        self.assertEqual([r["opening"] for r in next_rows], [r["closing"] for r in saved.context["rows"]])
+        self.assertContains(self.client.post(url, payload), "قبلاً ثبت شده")
+        self.assertEqual(BillShare.objects.count(), 4)
+
+    def test_water_reallocation_after_residence_edit(self):
+        from .models import BillShare
+        for number in range(1, 4):
+            Unit.objects.create(number=number)
+        units = list(Unit.objects.order_by("number"))
+        for unit in units:
+            self.client.post(reverse("residence_add", args=[unit.pk]),
+                             {"people":1, "start":"1405/07/01", "end":""})
+        url = reverse("bill_add")+MEHR
+        payload = {"utility":"water", "amount":"4500", "start":"1405/07/01", "end":"1405/07/11"}
+        preview = self.client.post(url, payload)
+        self.assertContains(preview, "نفرروز")
+        self.assertEqual([row["weight"] for row in preview.context["preview"]], [10]*4)
+        self.client.post(url, {**payload, "action":"confirm", "preview_token":preview.context["preview_token"]})
+        self.assertEqual(list(BillShare.objects.values_list("amount", flat=True)), [1125]*4)
+        unit = units[0]
+        self.client.post(reverse("residence_edit", args=[unit.pk, unit.residences.get().pk]),
+                         {"people":1, "start":"1405/07/01", "end":"1405/07/06"})
+        self.client.post(reverse("residence_add", args=[unit.pk]),
+                         {"people":2, "start":"1405/07/06", "end":""})
+        self.assertEqual(list(BillShare.objects.order_by("unit__number").values_list("amount", flat=True)),
+                         [1500, 1000, 1000, 1000])
+
+    def test_bill_edit_moves_shares_only_after_confirmation(self):
+        from .models import BillShare, UtilityBill
+        for number in range(1, 4):
+            Unit.objects.create(number=number)
+        for unit in Unit.objects.all():
+            self.client.post(reverse("residence_add", args=[unit.pk]),
+                             {"people":unit.number, "start":"1405/07/01", "end":""})
+        bill = UtilityBill.objects.create(utility="gas", start=jdatetime.date(1405,7,1).togregorian(),
+                                         end=jdatetime.date(1405,7,11).togregorian(), amount=4000,
+                                         source="workbook")
+        for unit in Unit.objects.all():
+            BillShare.objects.create(bill=bill, unit=unit, amount=1000)
+        url = reverse("bill_edit", args=[bill.pk])+MEHR
+        self.assertContains(self.client.get("/"+MEHR), url)
+        self.assertEqual(self.client.get(url).context["form"].initial["amount"],4000)
+        payload = {"utility":"water", "amount":"10000", "start":"1405/08/01", "end":"1405/08/11"}
+        preview = self.client.post(url, payload)
+        self.assertContains(preview, "نفرروز")
+        self.assertEqual([row["weight"] for row in preview.context["preview"]], [10,20,30,40])
+        bill.refresh_from_db()
+        self.assertEqual((bill.utility,bill.amount),("gas",4000))
+        confirmed = self.client.post(url, {**payload, "action":"confirm",
+                                          "preview_token":preview.context["preview_token"]}, follow=True)
+        self.assertEqual([r["bills"] for r in confirmed.context["rows"]], ["۱۰۰","۲۰۰","۳۰۰","۴۰۰"])
+        self.assertEqual([r["bills"] for r in self.client.get("/"+MEHR).context["rows"]], ["۰"]*4)
+        self.assertEqual(UtilityBill.objects.count(),1)
+        bill.refresh_from_db()
+        self.assertEqual((bill.utility,bill.amount,bill.source),("water",10000,"workbook"))
