@@ -1,0 +1,45 @@
+from django.db.models import BigIntegerField, F, Sum
+from django.db.models.functions import Greatest
+from .dates import following_month
+from .models import BillPayment, Deposit, UtilityBill
+
+
+def bills_with_payments():
+    return UtilityBill.objects.annotate(
+        paid_total=Sum("payments__amount", default=0, output_field=BigIntegerField()),
+    ).annotate(outstanding=Greatest(F("amount") - F("paid_total"), 0))
+
+
+def total(rows):
+    return rows.aggregate(amount=Sum("amount", default=0))["amount"]
+
+
+def cash_report(building, month):
+    end = following_month(month)
+    deposits = Deposit.objects.filter(
+        confirmed__isnull=False, void=False, unit__isnull=False,
+        bank_date__gte=building.start, bank_date__lt=end,
+    )
+    payments = BillPayment.objects.filter(paid_on__gte=building.start, paid_on__lt=end)
+    opening = (building.cash_opening or 0) + total(deposits.filter(bank_date__lt=month))
+    opening -= total(payments.filter(paid_on__lt=month))
+
+    movements = [
+        {"date": item.bank_date, "amount": item.amount, "unit": item.unit,
+         "person": item.person, "reference": item.reference}
+        for item in deposits.filter(bank_date__gte=month).select_related("unit", "person").order_by("pk")
+    ]
+    incoming = sum(row["amount"] for row in movements)
+    outgoing = 0
+    for item in payments.filter(paid_on__gte=month).select_related("bill").order_by("pk"):
+        outgoing += item.amount
+        movements.append({"date": item.paid_on, "amount": -item.amount, "bill": item.bill,
+                          "reference": item.reference})
+
+    running = opening
+    movements.sort(key=lambda row: row["date"])
+    for row in movements:
+        running += row["amount"]
+        row["balance"] = running
+    return {"opening": opening, "incoming": incoming, "outgoing": outgoing,
+            "closing": running, "movements": movements}

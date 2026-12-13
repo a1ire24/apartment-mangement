@@ -20,7 +20,7 @@ Version one excludes resident sign-in and receipt submission, public registratio
 
 The manager chooses a starting date, records each opening debit or credit with a description and identifies the person to whom it belongs. Record the opening cash balance separately and continue the ledger from the starting date. Pre-start transaction reconstruction is optional.
 
-**Current application.** The start is selected at Solar Hijri month granularity. Opening debt, credit, or a zero balance is entered per unit in tomans. The manager can allocate opening amounts to people with a recorded reason. Amounts without sufficient attribution stay in an unassigned account. Corrections to the unit's opening balance require a reason. The opening cash balance is pending.
+**Current application.** The start is selected at Solar Hijri month granularity. Opening debt, credit, or a zero balance is entered per unit in tomans. The manager can allocate opening amounts to people with a recorded reason. Amounts without sufficient attribution stay in an unassigned account. Corrections to the unit's opening balance require a reason. The manager can enter and revise the opening cash balance separately from opening receivables.
 
 ## Expenses and cost allocation
 
@@ -44,7 +44,7 @@ Recording and allocating an expense is independent of paying it. Track the date 
 
 Version one has a single building cash account. Receipts from units increase it and payments from it reduce it. Its opening balance and movements are separate from owners' and residents' balances. A bill paid personally by the manager or an owner creates a payable to that person. Allocate the expense once. Reimbursements reduce the payable and cash balance without creating another expense or charge to units.
 
-**Current application.** Bills have a service period and their shares are booked by the period end date. A separate expense-recording timestamp, supplier payment tracking, cash account, personal advances, and reimbursements are pending.
+**Current application.** Bills have a service period and their shares are booked by the period end date. The cash ledger uses confirmed unit receipts on their bank dates and records full or partial bill payments on their payment dates. Bill payment history shows amounts paid and the unpaid balance. Voiding a bill preserves disbursements already made. A separate bill-recording timestamp, personal advances, and reimbursements are pending.
 
 ## Receipts and reconciliation
 
@@ -71,7 +71,7 @@ For a selectable date range, provide the following:
 
 Show the source and calculation of each share. Provide print-ready statements, PDF statements, and tabular export for Excel.
 
-**Current application.** The manager can choose a month, inspect per-unit totals and separate person balances, expand the utility bill history, and open the pending-deposit list from its count and total. Unit reports include opening balance, advance charge, bill share, settlement or correction where applicable, confirmed receipts, and closing balance. Copyable statements identify the unit, report month and preparation date, and include the person breakdown when accounts are configured. Selectable date ranges, dedicated debtor and creditor lists, cash and payable reports, printable statement layouts, PDF statements, and Excel export are pending.
+**Current application.** The manager can choose a month, inspect per-unit totals and separate person balances, expand the utility bill history, and open the pending-deposit list from its count and total. Unit reports include opening balance, advance charge, bill share, settlement or correction where applicable, confirmed receipts, and closing balance. Copyable statements identify the unit, report month and preparation date, and include the person breakdown when accounts are configured. The separate cash report shows the opening and closing balances, receipts, bill payments, and a running balance for the selected month. Selectable date ranges, dedicated debtor and creditor lists, a consolidated payable report, printable statement layouts, PDF statements, and Excel export are pending.
 
 ## Access, technology, and operations
 

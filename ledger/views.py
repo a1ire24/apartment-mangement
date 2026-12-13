@@ -10,9 +10,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from .access import manager_only
 from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
-from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm
-from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation
+from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm
+from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment
 from .allocation import allocate_bill
+from .cash import bills_with_payments, cash_report
 from .report import report, signed_money, statement
 from .person_accounts import account_rows, obligations, split, suggested_days
 from .settlements import actual_costs, record_bill_corrections
@@ -56,7 +57,7 @@ def dashboard(request):
         "settled":Settlement.objects.filter(month=month).exists(),
         "corrections":SettlementCorrection.objects.filter(month=month).select_related(
             "line__unit", "line__settlement").order_by("pk"), "count":fa(pending.count()), "total":money(total),
-        "bills":UtilityBill.objects.order_by("-end", "utility").prefetch_related("shares__unit"),
+        "bills":bills_with_payments().order_by("-end", "utility").prefetch_related("shares__unit"),
         "filtered":request.GET.get("pending")=="1", "entries":entries})
 
 
@@ -497,4 +498,72 @@ def prorate_accounts(request, pk):
     return render(request, "ledger/proration.html", {
         "form": form, "back": back, "unit": unit, "month_title": date_label(month, True),
         "rows": rows, "amount": money(amount), "days": fa(total_days), "preview_token": token,
+    })
+
+
+def cash_url(month):
+    return reverse("cash_dashboard") + "?month=" + date_input(month, True)
+
+
+@manager_only
+def cash_dashboard(request):
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
+    return render(request, "ledger/cash.html", {
+        **cash_report(building, month), "month": date_input(month, True),
+        "month_title": date_label(month, True), "back": home(month), "building": building,
+    })
+
+
+@manager_only
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def cash_opening(request):
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
+    back = cash_url(month)
+    initial = {"amount": Decimal(building.cash_opening) / 10 if building.cash_opening is not None else None}
+    form = CashOpeningForm(request.POST if request.method == "POST" else None, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        amount = int(form.cleaned_data["amount"] * 10)
+        if building.cash_opening != amount:
+            Change.objects.create(subject="cash-opening", before={"amount": building.cash_opening},
+                                  after={"amount": amount}, reason="ثبت موجودی اولیهٔ صندوق")
+            building.cash_opening = amount
+            building.save(update_fields=["cash_opening"])
+        return redirect(back)
+    return form_page(request, "موجودی اولیهٔ صندوق", form, back=back,
+                     note=f"موجودی صندوق در ابتدای {date_label(building.start, True)} را پیش از واریزها و پرداخت‌ها وارد کنید.")
+
+
+@manager_only
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def bill_payments(request, pk):
+    building = get_object_or_404(Building, pk=1)
+    month = selected_month(request, building)
+    bill = get_object_or_404(bills_with_payments(), pk=pk)
+    can_pay = not bill.voided_at and bill.outstanding > 0
+    form = BillPaymentForm(request.POST if request.method == "POST" else None, initial={
+        "paid_on": date_input(timezone.localdate()), "amount": Decimal(bill.outstanding) / 10,
+    })
+    if request.method == "POST" and form.is_valid():
+        data = form.cleaned_data
+        existing = BillPayment.objects.filter(key=data["key"], bill=bill).first()
+        if existing:
+            return redirect(cash_url(existing.paid_on))
+        if not can_pay:
+            form.add_error(None, "این قبض ماندهٔ قابل پرداخت ندارد.")
+        elif data["paid_on"] < building.start:
+            form.add_error("paid_on", "تاریخ پرداخت باید در بازهٔ حساب‌های ساختمان باشد.")
+        elif data["amount"] > bill.outstanding:
+            form.add_error("amount", "مبلغ پرداخت از ماندهٔ پرداخت‌نشده بیشتر است.")
+        elif BillPayment.objects.filter(key=data["key"]).exists():
+            form.add_error(None, "این فرم قبلاً استفاده شده است. صفحه را تازه‌سازی کنید.")
+        else:
+            BillPayment.objects.create(bill=bill, **data)
+            return redirect(cash_url(data["paid_on"]))
+    return render(request, "ledger/bill_payments.html", {
+        "bill": bill, "payments": bill.payments.order_by("paid_on", "pk"),
+        "form": form, "can_pay": can_pay, "back": home(month) + "#bill-history",
     })

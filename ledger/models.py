@@ -4,6 +4,7 @@ from django.db import models
 
 class Building(models.Model):
     start = models.DateField()
+    cash_opening = models.PositiveBigIntegerField(null=True, blank=True)
 
 
 class Unit(models.Model):
@@ -134,3 +135,15 @@ class AccountAllocation(models.Model):
             models.UniqueConstraint(fields=["person"], condition=models.Q(month__isnull=True),
                                     name="unique_account_opening_allocation"),
         ]
+
+
+class BillPayment(models.Model):
+    key = models.UUIDField(default=uuid.uuid4, unique=True)
+    bill = models.ForeignKey(UtilityBill, on_delete=models.PROTECT, related_name="payments")
+    paid_on = models.DateField(db_index=True)
+    amount = models.PositiveBigIntegerField()
+    reference = models.CharField(max_length=100, blank=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name="bill_payment_positive")]

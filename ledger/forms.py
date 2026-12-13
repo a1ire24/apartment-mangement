@@ -166,3 +166,20 @@ class AllocationForm(forms.Form):
             raise forms.ValidationError("جمع روزهای سهم نمی‌تواند از تعداد روزهای ماه بیشتر باشد." if self.daily
                                         else "جمع درصدها نمی‌تواند از ۱۰۰ بیشتر باشد.")
         return data
+
+
+class CashOpeningForm(forms.Form):
+    amount = Tomans(label="موجودی اولیهٔ صندوق (تومان)")
+
+
+class BillPaymentForm(forms.Form):
+    key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
+    paid_on = PersianDate(label="تاریخ پرداخت")
+    amount = Tomans(label="مبلغ پرداخت (تومان)")
+    reference = forms.CharField(label="شمارهٔ پیگیری (اختیاری)", required=False, max_length=100)
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        if amount <= 0:
+            raise forms.ValidationError("مبلغ پرداخت باید بیشتر از صفر باشد.")
+        return int(amount * 10)

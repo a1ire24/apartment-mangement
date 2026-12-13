@@ -2,6 +2,7 @@
 {% block content %}
 <div class="topline"><div><p class="eyebrow">دفتر شارژ ساختمان</p><h1>گزارش {{ month_title }}</h1></div>
 <a class="button" href="{% url 'deposit_add' %}?month={{ month }}">＋ ثبت واریز</a></div>
+<a class="action" href="{% url 'cash_dashboard' %}?month={{ month }}">صندوق ساختمان ←</a>
 <form class="period" method="get"><label for="month">ماه گزارش</label><input name="month" id="month" dir="ltr" value="{{ month|persian }}" required aria-label="ماه گزارش شمسی"><button class="secondary">نمایش</button></form>
 <div class="metrics"><a class="pending" href="?month={{ month }}&amp;pending=1#deposits"><span>در انتظار شناسایی</span><strong>{{ total }} <small>تومان</small></strong><span>{{ count }} واریز <b>←</b></span></a>
 <div class="metric"><span>شارژ علی‌الحساب هر واحد</span><strong>{% if charge %}{{ charge.amount|tomans }} <small>تومان</small>{% else %}تأیید نشده{% endif %}</strong>{% if settled %}<span>ماه تسویه شده است</span>{% else %}<a href="{% url 'charge' %}?month={{ month }}">{% if charge %}اصلاح شارژ{% else %}تأیید شارژ ماه{% endif %} ←</a><a href="{% url 'settle_month' %}?month={{ month }}">بررسی و تسویهٔ ماه ←</a>{% endif %}</div></div>
@@ -22,7 +23,9 @@
 {% else %}
 <a class="action" href="{% url 'bill_edit' bill.pk %}?month={{ month }}">اصلاح قبض</a>
 <a class="action" href="{% url 'bill_void' bill.pk %}">ابطال قبض</a>
-{% endif %}</div>
+{% endif %}
+<p>پرداخت‌شده {{ bill.paid_total|tomans }} تومان{% if not bill.voided_at %} · ماندهٔ پرداخت‌نشده {{ bill.outstanding|tomans }} تومان{% endif %}</p>
+<a class="action" href="{% url 'bill_payments' bill.pk %}?month={{ month }}">{% if bill.outstanding and not bill.voided_at %}ثبت پرداخت قبض{% else %}سوابق پرداخت{% endif %}</a></div>
 <div>{% for share in bill.shares.all %}<div>{{ share.unit }} · {{ share.amount|tomans }} تومان</div>{% endfor %}</div></article>{% endfor %}</details>{% endif %}</section>
 <div id="notice" role="status"></div><dialog><h2>خلاصه‌حساب واحد</h2><textarea readonly aria-label="متن خلاصه‌حساب"></textarea><form method="dialog"><button>بستن</button></form></dialog>
 <script src="{% static 'ledger/copy.js' %}" defer></script>{% endblock %}

@@ -330,3 +330,46 @@ class LedgerTest(TestCase):
         self.assertEqual(list(AccountAllocation.objects.order_by("person_id").values_list("days", flat=True)),
                          [4,11,15])
         self.assertEqual(Change.objects.get(subject__startswith="account-allocation").reason, "توافق زمان تحویل")
+
+    def test_cash_receipts_and_partial_bill_payments(self):
+        from .models import BillPayment, BillShare, UtilityBill
+
+        cash = reverse("cash_dashboard")
+        opening = reverse("cash_opening")
+        self.assertContains(self.client.get(cash+MEHR), "موجودی اولیه ثبت نشده است")
+        self.assertRedirects(self.client.post(opening+MEHR, {"amount":"1000000"}), cash+MEHR)
+        self.add_deposit(unit=self.unit.pk, amount="3000000")
+        self.add_deposit(amount="9000000")
+        voided = self.add_deposit(unit=self.unit.pk, amount="5000000")
+        voided.void = True
+        voided.save(update_fields=["void"])
+        bill = UtilityBill.objects.create(
+            utility="electricity", start=jdatetime.date(1405, 7, 1).togregorian(),
+            end=jdatetime.date(1405, 7, 11).togregorian(), amount=6000000, source="manual",
+        )
+        BillShare.objects.create(bill=bill, unit=self.unit, amount=bill.amount)
+        before = self.client.get(cash+MEHR).context
+        self.assertEqual((before["opening"], before["incoming"], before["outgoing"], before["closing"]),
+                         (10000000, 3000000, 0, 13000000))
+        unit_balance = self.client.get("/"+MEHR).context["rows"][0]["closing"]
+
+        pay = reverse("bill_payments", args=[bill.pk])+MEHR
+        self.assertContains(self.client.get("/"+MEHR), "ثبت پرداخت قبض")
+        partial = {"key":str(uuid4()), "paid_on":"1405/07/29", "amount":"200000", "reference":"0012"}
+        self.assertRedirects(self.client.post(pay, partial), cash+MEHR)
+        self.assertRedirects(self.client.post(pay, partial), cash+MEHR)
+        self.assertEqual(BillPayment.objects.count(),1)
+        self.assertContains(self.client.get(pay), "ماندهٔ پرداخت‌نشده ۴۰۰٬۰۰۰ تومان")
+        last = {"key":str(uuid4()), "paid_on":"1405/08/02", "amount":"400000"}
+        self.assertContains(self.client.post(pay, {**last, "amount":"400001"}), "از ماندهٔ پرداخت‌نشده بیشتر است")
+        self.assertRedirects(self.client.post(pay, last), cash+ABAN)
+
+        mehr = self.client.get(cash+MEHR).context
+        aban = self.client.get(cash+ABAN).context
+        self.assertEqual((mehr["outgoing"], mehr["closing"]), (2000000, 11000000))
+        self.assertEqual((aban["opening"], aban["outgoing"], aban["closing"]), (11000000, 4000000, 7000000))
+        self.assertEqual([row["balance"] for row in mehr["movements"]], [13000000, 11000000])
+        self.assertEqual(self.client.get("/"+MEHR).context["rows"][0]["closing"],unit_balance)
+        self.assertContains(self.client.get(pay), "ماندهٔ پرداخت‌نشده ۰ تومان")
+        self.client.post(reverse("bill_void", args=[bill.pk]), {"action":"confirm","reason":"قبض باطل شد"})
+        self.assertEqual(self.client.get(cash+ABAN).context["closing"], 7000000)

@@ -1,0 +1,49 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}صندوق ساختمان{% endblock %}
+{% block content %}
+<a href="{{ back }}">بازگشت به گزارش واحدها</a>
+<h1>صندوق ساختمان · {{ month_title }}</h1>
+<form class="period" method="get">
+  <label for="cash-month">ماه گزارش</label><input id="cash-month" name="month" dir="ltr" value="{{ month|persian }}" required>
+  <button class="secondary">نمایش</button>
+</form>
+<div class="metrics">
+  <div class="metric"><span>ماندهٔ اول ماه</span><strong>{{ opening|signed_amount }} تومان</strong></div>
+  <div class="metric"><span>واریزی تأییدشدهٔ واحدها</span><strong>{{ incoming|tomans }} تومان</strong></div>
+  <div class="metric"><span>پرداخت قبوض</span><strong>{{ outgoing|tomans }} تومان</strong></div>
+  <div class="metric"><span>ماندهٔ پایان ماه</span><strong>{{ closing|signed_amount }} تومان</strong></div>
+</div>
+<section class="sheet">
+  <div class="section-title">
+    <h2>موجودی اولیهٔ صندوق</h2>
+    <a href="{% url 'cash_opening' %}?month={{ month }}">{% if building.cash_opening is None %}ثبت موجودی اولیه{% else %}اصلاح موجودی اولیه{% endif %}</a>
+  </div>
+  {% if building.cash_opening is None %}
+  <p>موجودی اولیه ثبت نشده است. ماندهٔ گزارش فعلاً از صفر محاسبه می‌شود.</p>
+  {% else %}
+  <p>ابتدای {{ building.start|solar:True }} · {{ building.cash_opening|tomans }} تومان</p>
+  {% endif %}
+</section>
+<section class="sheet">
+  <h2>گردش صندوق</h2>
+  {% if movements %}
+  <table>
+    <thead><tr><th>رویداد</th><th>تاریخ</th><th>مبلغ (تومان)</th><th>مانده (تومان)</th></tr></thead>
+    <tbody>{% for row in movements %}
+      <tr>
+        <th scope="row">
+          {% if row.bill %}
+          <a href="{% url 'bill_payments' row.bill.pk %}?month={{ month }}">پرداخت قبض {{ row.bill.get_utility_display }}</a>
+          {% if row.bill.voided_at %}<span> · قبض باطل‌شده</span>{% endif %}
+          {% else %}واریز {{ row.unit }}{% if row.person %} · {{ row.person.name }}{% endif %}{% endif %}
+          {% if row.reference %}<p>پیگیری {{ row.reference }}</p>{% endif %}
+        </th>
+        <td data-label="تاریخ">{{ row.date|solar }}</td>
+        <td data-label="مبلغ (تومان)">{{ row.amount|signed_amount }}</td>
+        <td data-label="مانده (تومان)">{{ row.balance|signed_amount }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p>در این ماه گردش صندوق ثبت نشده است.</p>{% endif %}
+</section>
+{% endblock %}
