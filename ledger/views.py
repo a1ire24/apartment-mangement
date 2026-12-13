@@ -1,5 +1,5 @@
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 from django import forms
 from django.core import signing
 from django.db import transaction
@@ -12,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from .access import manager_only
 from .dates import PersianDate, current_month, date_input, date_label, fa, following_month, money
 from .forms import StartForm, UnitForm, EditOpening, ChargeForm, DepositForm, EditDeposit, UtilityBillForm, ResidenceForm, ReasonForm, AccountPersonForm, AllocationForm, CashOpeningForm, BillPaymentForm, BillReimbursementForm, ExpenseTypeForm, UnitAreaForm
-from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType
+from .models import Building, Unit, Charge, Deposit, Change, UtilityBill, BillShare, Residence, Settlement, SettlementLine, SettlementCorrection, AccountPerson, AccountAllocation, BillPayment, BillReimbursement, ExpenseType, ExpenseDraft
 from .allocation import METHODS, allocate_bill
 from .cash import bills_with_payments, cash_report, personal_payments
 from .report import report, signed_money, statement
@@ -201,13 +201,18 @@ def report_for(deposit):
 @manager_only
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
-def bill_form(request, pk=None):
+def bill_form(request, pk=None, draft_id=None):
     building = get_object_or_404(Building, pk=1)
     month = selected_month(request, building)
     units = list(Unit.objects.order_by("number"))
     bill = get_object_or_404(UtilityBill, pk=pk, voided_at__isnull=True) if pk is not None else None
+    draft = get_object_or_404(ExpenseDraft, pk=draft_id) if draft_id else None
+    if draft and draft.finalized_bill_id:
+        return redirect(home(draft.finalized_bill.end))
     initial = {"participants": [unit.pk for unit in units], "method": "auto"}
     original = None
+    if draft:
+        initial = draft.values
     if bill:
         config = bill.allocation_config
         category = f"type:{bill.expense_type_id}" if bill.expense_type_id else bill.utility
@@ -222,10 +227,28 @@ def bill_form(request, pk=None):
         original = [bill.pk, category, bill.start.isoformat(), bill.end.isoformat(), bill.amount, config,
                     [list(share) for share in bill.shares.order_by("unit_id").values_list("unit_id", "amount")]]
 
-    form = UtilityBillForm(request.POST if request.method == "POST" else None,
-                           units=units, ledger_start=building.start, initial=initial, existing=bill)
+    post = request.POST if request.method == "POST" else None
+    draft_revision = draft.updated_at.isoformat() if draft else ""
+    draft_conflict = bool(draft and post is not None and post.get("draft_revision") != draft_revision)
+    if draft_conflict:
+        post = None
+    form = UtilityBillForm(post, units=units, ledger_start=building.start, initial=initial,
+                           existing=bill, allow_legacy=not draft)
+    try:
+        draft_key = UUID(post.get("draft_key", "")) if post is not None else uuid4()
+    except ValueError:
+        draft_key = uuid4()
+    if post is not None and post.get("action") == "draft" and not bill:
+        values = form.draft_values()
+        if draft:
+            draft.values = values
+            draft.save(update_fields=["values", "updated_at"])
+        else:
+            draft, _ = ExpenseDraft.objects.get_or_create(pk=draft_key, defaults={"values": values})
+        return redirect(reverse("bill_draft_edit", args=[draft.pk]) + "?month=" + date_input(month, True))
+
     preview, details, token = None, [], ""
-    if request.method == "POST" and form.is_valid():
+    if post is not None and form.is_valid():
         data = form.cleaned_data
         config = data["config"]
         category = data["expense_type"]
@@ -242,7 +265,8 @@ def bill_form(request, pk=None):
             for part in config.get("details", [])
         ]
         snapshot = [data["utility"], data["start"].isoformat(), data["end"].isoformat(),
-                    data["amount"], [unit.pk for unit in selected], preview, config, original]
+                    data["amount"], [unit.pk for unit in selected], preview, config, original,
+                    [str(draft.pk), draft_revision] if draft else None]
         salt = "ledger.bill-preview"
         token = signing.dumps([snapshot, str(uuid4())], salt=salt)
         if request.POST.get("action") == "confirm":
@@ -265,21 +289,39 @@ def bill_form(request, pk=None):
                         setattr(bill, field, value)
                     bill.save(update_fields=list(values))
                 else:
-                    bill = UtilityBill.objects.create(**values, source="manual", submission_key=submission_key)
+                    bill = UtilityBill.objects.create(**values, source="manual", submission_key=submission_key,
+                                                      recorded_at=timezone.now())
                 bill.shares.exclude(unit__in=selected).delete()
                 BillShare.objects.bulk_create([
                     BillShare(bill=bill, unit=unit, amount=data["shares"][unit.number]) for unit in selected
                 ], update_conflicts=True, unique_fields=["bill", "unit"], update_fields=["amount"])
                 record_bill_corrections([*affected_dates, bill.end], f"ثبت یا اصلاح هزینه {fa(bill.pk)}")
+                if draft:
+                    draft.finalized_bill = bill
+                    draft.save(update_fields=["finalized_bill"])
                 return redirect(home(data["end"]))
     return render(request, "ledger/bill_form.html", {
-        "title": "اصلاح هزینه" if pk is not None else "ثبت هزینه یا قبض",
-        "form": form, "back": home(month), "preview": preview, "preview_token": token,
+        "title": "اصلاح هزینه" if bill else "ادامهٔ پیش‌نویس هزینه" if draft else "ثبت هزینه یا قبض",
+        "draft": draft, "can_save_draft": bill is None, "draft_revision": draft_revision,
+        "draft_key": draft_key, "draft_conflict": draft_conflict, "form": form, "back": home(month), "preview": preview, "preview_token": token,
         "details": details, "scale": form.cleaned_data["config"].get("scale") if preview else None,
         "water": preview and bool(form.cleaned_data["weights"]) and
                  (form.cleaned_data["utility"] == "water"
                   or "occupant_days" in form.cleaned_data["config"].get("percentages", {})),
         "month": date_input(month, True),
+    })
+
+
+@manager_only
+def bill_drafts(request):
+    month = selected_month(request, get_object_or_404(Building, pk=1))
+    categories = dict(UtilityBill._meta.get_field("utility").choices)
+    categories.update({f"type:{item.pk}": item.name for item in ExpenseType.objects.all()})
+    rows = [{"draft": draft, "name": categories.get(draft.values.get("utility"), "نوع هزینه تعیین نشده"),
+             "amount": draft.values.get("amount"), "start": draft.values.get("start"), "end": draft.values.get("end")}
+            for draft in ExpenseDraft.objects.filter(finalized_bill__isnull=True).order_by("-updated_at", "pk")]
+    return render(request, "ledger/bill_drafts.html", {
+        "rows": rows, "back": home(month) + "#bill-history", "month": date_input(month, True),
     })
 
 

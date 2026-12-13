@@ -62,6 +62,7 @@ class UtilityBill(models.Model):
     expense_type = models.ForeignKey(ExpenseType, null=True, blank=True, on_delete=models.PROTECT)
     allocation_config = models.JSONField(default=dict, blank=True)
     submission_key = models.UUIDField(null=True, unique=True)
+    recorded_at = models.DateTimeField(null=True, editable=False)
     start = models.DateField()
     end = models.DateField(db_index=True)
     amount = models.PositiveBigIntegerField()
@@ -79,6 +80,13 @@ class UtilityBill(models.Model):
             condition=models.Q(voided_at__isnull=True, expense_type__isnull=True),
             name="unique_active_utility_period",
         )]
+
+
+class ExpenseDraft(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    values = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finalized_bill = models.OneToOneField(UtilityBill, null=True, blank=True, on_delete=models.PROTECT)
 
 
 class BillShare(models.Model):

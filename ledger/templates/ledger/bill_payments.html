@@ -5,6 +5,7 @@
   <a href="{{ back }}">بازگشت به سوابق قبوض</a>
   <h1>پرداخت قبض {{ bill.category_name }}</h1>
   <p>{{ bill.start|solar }} تا {{ bill.end|solar }} · مبلغ قبض {{ bill.amount|tomans }} تومان</p>
+  <p>تاریخ ثبت هزینه {% if bill.recorded_at %}{{ bill.recorded_at|confirmed_day }}{% else %}نامشخص{% endif %}</p>
   <p>مجموع پرداخت‌شده {{ bill.paid_total|tomans }} تومان</p>
   {% if bill.voided_at %}<p>قبض باطل‌شده است. سوابق پرداخت و بازپرداخت آن در دسترس‌اند.</p>
   {% else %}<p>ماندهٔ پرداخت‌نشده {{ bill.outstanding|tomans }} تومان</p>{% endif %}

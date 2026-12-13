@@ -5,6 +5,12 @@
   <a href="{{ back }}">بازگشت به گزارش</a>
   <h1>{{ title }}</h1>
   <a href="{% url 'expense_types' %}?month={{ month }}">مدیریت انواع هزینه</a>
+  <a class="action" href="{% url 'bill_drafts' %}?month={{ month }}">پیش‌نویس‌های هزینه</a>
+  {% if draft_conflict %}
+    <p class="error" role="alert">نسخهٔ جدیدتری از پیش‌نویس ذخیره شده است. اطلاعات تازه را بررسی کنید.</p>
+  {% elif draft %}
+    <p>آخرین ذخیره {{ draft.updated_at|confirmed_day }}</p>
+  {% endif %}
   <form method="post" class="fields">
     {% csrf_token %}
     {{ form.non_field_errors }}
@@ -22,6 +28,11 @@
       <p>جمع مبالغ باید برابر مبلغ کل یا بخش دستی در تقسیم ترکیبی باشد.</p>
       {% for field in form.manual_fields %}<div>{{ field.as_field_group }}</div>{% endfor %}
     </fieldset>
+    {% if can_save_draft %}
+      <input type="hidden" name="draft_key" value="{{ draft_key }}">
+      <input type="hidden" name="draft_revision" value="{{ draft_revision }}">
+      <button class="secondary" name="action" value="draft" formnovalidate>ذخیرهٔ پیش‌نویس</button>
+    {% endif %}
     <button name="action" value="preview">محاسبه و پیش‌نمایش سهم‌ها</button>
     {% if preview %}
       <h2>سهم محاسبه‌شدهٔ واحدها</h2>

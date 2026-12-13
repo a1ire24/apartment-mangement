@@ -114,10 +114,11 @@ class UtilityBillForm(forms.Form):
         ("auto", "پیش‌فرض نوع هزینه"), *METHODS.items(), ("mixed", "ترکیب درصدی"),
     ], required=False)
 
-    def __init__(self, *args, units, ledger_start, existing=None, **kwargs):
+    def __init__(self, *args, units, ledger_start, existing=None, allow_legacy=True, **kwargs):
         self.units = units
         self.ledger_start = ledger_start
         self.existing = existing
+        self.allow_legacy = allow_legacy
         self.expense_types = {f"type:{item.pk}": item for item in ExpenseType.objects.order_by("name")}
         super().__init__(*args, **kwargs)
         self.fields["utility"].choices = [
@@ -132,6 +133,12 @@ class UtilityBillForm(forms.Form):
                 label=f"مصرف {unit}", min_value=0, max_digits=12, decimal_places=3, required=False,
             )
             self.fields[f"manual_{unit.pk}"] = BillRials(label=f"سهم دستی {unit} (ریال)", required=False)
+
+    def draft_values(self):
+        values = {name: self.data.get(name, "") for name in self.fields if name != "participants"}
+        selected = set(self.data.getlist("participants"))
+        values["participants"] = [str(unit.pk) for unit in self.units if str(unit.pk) in selected]
+        return values
 
     @property
     def main_fields(self):
@@ -162,7 +169,7 @@ class UtilityBillForm(forms.Form):
             return data
 
         method = data["method"]
-        if not method and not data["expense_type"]:
+        if self.allow_legacy and not method and not data["expense_type"]:
             try:
                 data["shares"], data["weights"] = allocate_bill(
                     data["utility"], data["start"], data["end"], data["amount"],

@@ -1,0 +1,21 @@
+{% extends 'ledger/base.html' %}{% load ledger_display %}
+{% block title %}پیش‌نویس‌های هزینه{% endblock %}
+{% block content %}
+<section class="sheet">
+  <a href="{{ back }}">بازگشت به سوابق هزینه‌ها</a>
+  <div class="section-title"><h1>پیش‌نویس‌های هزینه</h1>
+    <a class="button" href="{% url 'bill_add' %}?month={{ month }}">ثبت هزینه یا قبض</a>
+  </div>
+  {% for row in rows %}
+    <article>
+      <div>
+        <strong>{{ row.name }}</strong>
+        <p>آخرین ذخیره {{ row.draft.updated_at|confirmed_day }}</p>
+        {% if row.start %}<p>شروع {{ row.start|persian }}{% if row.end %} تا {{ row.end|persian }}{% endif %}</p>{% endif %}
+        {% if row.amount %}<p>مبلغ واردشده {{ row.amount|persian }} ریال</p>{% endif %}
+      </div>
+      <a href="{% url 'bill_draft_edit' row.draft.pk %}?month={{ month }}">ادامهٔ پیش‌نویس</a>
+    </article>
+  {% empty %}<p>پیش‌نویس بازی وجود ندارد.</p>{% endfor %}
+</section>
+{% endblock %}

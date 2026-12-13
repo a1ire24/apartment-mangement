@@ -487,3 +487,63 @@ class LedgerTest(TestCase):
                 response = self.client.post(url, {**common, **fields})
                 self.assertEqual([row["share"] for row in response.context["preview"]], expected)
         self.assertContains(self.client.post(url, {**common,"method":"equal","amount":"1011"}), "تومان صحیح")
+
+    def test_expense_draft_resumes_without_posting_until_confirmation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import BillShare, ExpenseDraft, ExpenseType, UtilityBill
+
+        category = ExpenseType.objects.create(name="نظافت راهرو")
+        url = reverse("bill_add")+MEHR
+        drafts = reverse("bill_drafts")+MEHR
+        original_cash = self.client.get(reverse("cash_dashboard")+MEHR).context["closing"]
+        opening_report = self.client.get("/"+MEHR).context["rows"][0]["closing"]
+        key = str(uuid4())
+        partial = {"action":"draft", "draft_key":key, "utility":f"type:{category.pk}",
+                   "method":"manual", "participants":[self.unit.pk]}
+        saved_at = timezone.now()
+        with patch("django.utils.timezone.now", return_value=saved_at):
+            response = self.client.post(url, partial)
+            self.assertEqual(self.client.post(url, partial).url, response.url)
+        draft = ExpenseDraft.objects.get()
+        self.assertContains(self.client.get(drafts), category.name)
+        self.assertEqual(response.url, reverse("bill_draft_edit", args=[draft.pk])+MEHR)
+        reloaded = self.client.get(response.url)
+        self.assertEqual(reloaded.context["form"].initial["participants"], [str(self.unit.pk)])
+        revision = reloaded.context["draft_revision"]
+        complete = {**partial, "draft_revision":revision, "start":"1405/07/01",
+                    "end":"1405/07/11", "amount":"15000", f"manual_{self.unit.pk}":"15000"}
+        with patch("django.utils.timezone.now", return_value=saved_at+timedelta(minutes=1)):
+            self.assertRedirects(self.client.post(response.url, complete), response.url)
+        self.assertContains(self.client.post(response.url, partial | {"draft_revision":revision}),
+                            "نسخهٔ جدیدتری از پیش‌نویس")
+        editing = self.client.get(response.url)
+        self.assertEqual(editing.context["form"].initial["amount"], "15000")
+        complete["draft_revision"] = editing.context["draft_revision"]
+        preview = self.client.post(response.url, {**complete, "action":"preview"})
+        self.assertEqual(preview.context["preview"][0]["share"], 15000)
+        self.assertFalse(UtilityBill.objects.exists())
+        self.assertFalse(BillShare.objects.exists())
+        self.assertEqual(self.client.get("/"+MEHR).context["rows"][0]["closing"], opening_report)
+        self.assertEqual(self.client.get(reverse("cash_dashboard")+MEHR).context["closing"], original_cash)
+
+        recorded_at = saved_at+timedelta(minutes=2)
+        confirmation = {**complete,"action":"confirm","preview_token":preview.context["preview_token"]}
+        with patch("django.utils.timezone.now", return_value=recorded_at):
+            self.assertRedirects(self.client.post(response.url, confirmation), "/"+MEHR)
+            self.assertRedirects(self.client.post(response.url, confirmation), "/"+MEHR)
+        bill = UtilityBill.objects.get()
+        self.assertEqual(bill.recorded_at, recorded_at)
+        self.assertEqual(draft.pk, bill.expensedraft.pk)
+        self.assertContains(self.client.get(drafts), "پیش‌نویس بازی وجود ندارد")
+        self.assertContains(self.client.get("/"+MEHR), "تاریخ ثبت هزینه")
+        self.assertEqual(self.client.get(reverse("cash_dashboard")+MEHR).context["closing"], original_cash)
+
+        edit = reverse("bill_edit", args=[bill.pk])+MEHR
+        revised = {**complete,"amount":"20000",f"manual_{self.unit.pk}":"20000","action":"preview"}
+        preview = self.client.post(edit, revised)
+        self.assertEqual(self.client.post(edit, {**revised,"action":"confirm",
+                         "preview_token":preview.context["preview_token"]}).status_code,302)
+        bill.refresh_from_db()
+        self.assertEqual(bill.recorded_at, recorded_at)
+        self.assertEqual(bill.amount, 20000)
